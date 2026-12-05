@@ -1,0 +1,9 @@
+target/*
+!target/deploy/
+target/deploy/*
+!target/deploy/oracleless.so
+keys/
+**/node_modules/
+web/dist/
+.vercel
+*.log
