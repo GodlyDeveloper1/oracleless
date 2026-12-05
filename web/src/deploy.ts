@@ -39,18 +39,18 @@ async function deploy() {
   finally { refresh(); }
 }
 
-document.querySelector("#app")!.innerHTML = `<div class="wrap" style="padding:48px 0 80px;max-width:820px">
+document.querySelector("#app")!.innerHTML = `<div class="frame"><div class="tile" style="padding:48px var(--pad) 80px;border-right:0"><div style="max-width:820px">
   <h1 style="font-weight:900;font-size:clamp(36px,5vw,60px);letter-spacing:-.045em;line-height:.95">Deploy the program from your wallet.</h1>
   <p style="margin-top:18px;max-width:60ch">Your wallet pays and becomes the upgrade authority. Nothing here asks for a private key. The program-address file only signs the creation of the program's own address, exactly as the Solana CLI does.</p>
-  <div class="form">
-    <label class="f" id="net">Network<select><option value="devnet">Devnet</option><option value="mainnet-beta">Mainnet (real SOL)</option></select></label>
-    <label class="f">Program file <span class="h">oracleless/target/deploy/oracleless.so</span><input type="file" id="so" accept=".so"></label>
-    <label class="f">Program address file <span class="h">oracleless/target/deploy/oracleless-keypair.json. Must match ${ORACLELESS_ID.toBase58()}.</span><input type="file" id="kp" accept=".json"></label>
+  <div class="form" style="gap:18px;margin-top:28px">
+    <label class="f" style="display:grid;gap:6px;font-weight:700" id="net">Network<select><option value="devnet">Devnet</option><option value="mainnet-beta">Mainnet (real SOL)</option></select></label>
+    <label class="f" style="display:grid;gap:6px;font-weight:700">Program file <span class="h">oracleless/target/deploy/oracleless.so</span><input type="file" id="so" accept=".so"></label>
+    <label class="f" style="display:grid;gap:6px;font-weight:700">Program address file <span class="h">oracleless/target/deploy/oracleless-keypair.json. Must match ${ORACLELESS_ID.toBase58()}.</span><input type="file" id="kp" accept=".json"></label>
     <div style="display:flex;gap:12px"><button class="btn solid" id="wc">Connect wallet</button><button class="btn yel" id="go" disabled>Deploy</button></div>
     <div class="check" id="cost"><p>Choose the program file to see the exact cost.</p></div>
-    <pre id="log" style="border:3px solid #000;padding:14px;min-height:160px;max-height:320px;overflow:auto;font:600 13px/1.5 Montserrat,sans-serif;white-space:pre-wrap"></pre>
+    <pre id="log" class="log"></pre>
     <div class="check good" id="done" hidden>Done. The app at the home page now talks to the deployed program.</div>
-  </div></div>`;
+  </div></div></div></div>`;
 
 $("#net").querySelector("select")!.addEventListener("change", e => {
   const v = (e.target as HTMLSelectElement).value;
