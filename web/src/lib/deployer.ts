@@ -1,4 +1,8 @@
-// Upgradeable-loader deploy driven by any wallet that can sign transactions.
+// Upgradeable-loader deploy from a browser wallet, the way the Solana CLI does it:
+// the 250-odd buffer writes are signed by a temporary in-memory key (so the wallet
+// isn't asked to approve them and nothing expires while it simulates), and the wallet
+// only approves funding the buffer and the final deploy. The temporary key never
+// holds more than a few thousandths of a SOL and its remainder goes back to the wallet.
 import { Buffer } from "buffer";
 import bs58 from "bs58";
 const bs58encode = (b: Uint8Array) => bs58.encode(b);
@@ -11,7 +15,7 @@ export interface SignerWallet {
 }
 export const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 export const CHUNK = 950;
-export const BATCH = 25;
+export const BATCH = 25; // kept for the cost display
 const u32 = (v: number) => { const b = Buffer.alloc(4); b.writeUInt32LE(v); return b; };
 const u64 = (v: number) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); return b; };
 
@@ -67,103 +71,144 @@ export async function costs(conn: Connection, soLen: number) {
  * re-sending anything unconfirmed while the blockhash is still valid, and
  * reporting the first real error instead of hiding it.
  */
-async function sendBatch(conn: Connection, w: SignerWallet, txs: Transaction[], bh: { blockhash: string; lastValidBlockHeight: number }, log: (m: string) => void) {
-  const nIx = txs[0].instructions.length;
-  const signed = await w.signAllTransactions(txs);
-  const changed = signed.find(t => t.instructions.length !== nIx);
-  if (changed) log(`  note: the wallet added ${changed.instructions.length - nIx} instruction(s) to each transaction`);
-  const raw = signed.map(t => { try { return t.serialize(); } catch (e: any) { log(`  couldn't serialize a transaction: ${e.message}`); return null; } });
-  const sigs = signed.map(t => t.signature ? bs58encode(t.signature) : "");
-  let firstErr = "";
-  const pending = new Set(raw.map((_, i) => i).filter(i => raw[i]));
-  for (let round = 0; round < 4 && pending.size; round++) {
-    const height = await withRetry(() => conn.getBlockHeight("confirmed"), log);
-    if (height > bh.lastValidBlockHeight) { log("  signatures expired before they landed; re-signing the rest"); break; }
-    let n = 0;
-    for (const i of pending) {
-      try {
-        // Simulate the very first one so a real program error is shown.
-        await withRetry(() => conn.sendRawTransaction(raw[i]!, { skipPreflight: !(round === 0 && n === 0), maxRetries: 3 }), log, 5);
-      } catch (e: any) {
-        const msg = String(e?.message ?? e).slice(0, 220);
-        if (!firstErr) { firstErr = msg; log(`  send error: ${msg}`); }
-      }
-      n++; if (n % 10 === 0) log(`  sent ${n}/${pending.size}`);
-      await sleep(350);
-    }
-    await sleep(2500);
-    // Check what landed.
-    const ids = [...pending];
-    for (let k = 0; k < ids.length; k += 200) {
-      const st = await withRetry(() => conn.getSignatureStatuses(ids.slice(k, k + 200).map(i => sigs[i])), log);
-      st.value.forEach((v, j) => {
-        const i = ids[k + j];
-        if (v?.err) { if (!firstErr) { firstErr = JSON.stringify(v.err); log(`  on-chain error: ${firstErr}`); } pending.delete(i); }
-        else if (v && (v.confirmationStatus === "confirmed" || v.confirmationStatus === "finalized")) pending.delete(i);
-      });
-    }
-    log(`  ${raw.length - pending.size}/${raw.length} landed`);
-  }
+const setAuthorityIx = (account: PublicKey, current: PublicKey, next: PublicKey) => new TransactionInstruction({
+  programId: LOADER,
+  keys: [{ pubkey: account, isSigner: false, isWritable: true }, { pubkey: current, isSigner: true, isWritable: false }, { pubkey: next, isSigner: false, isWritable: false }],
+  data: u32(4),
+});
+const closeBufferIx = (buffer: PublicKey, recipient: PublicKey, authority: PublicKey) => new TransactionInstruction({
+  programId: LOADER,
+  keys: [{ pubkey: buffer, isSigner: false, isWritable: true }, { pubkey: recipient, isSigner: false, isWritable: true }, { pubkey: authority, isSigner: true, isWritable: false }],
+  data: u32(5),
+});
+const FEE_FUND = 15_000_000; // 0.015 SOL for ~260 write fees (0.0013) with plenty of headroom
+
+/** Who controls an upgradeable-loader buffer (null if none / not a buffer). */
+function bufferAuthority(data: Buffer): PublicKey | null {
+  if (data.length < 37 || data.readUInt32LE(0) !== 1 || data[4] !== 1) return null;
+  return new PublicKey(data.subarray(5, 37));
 }
 
-export async function deployProgram(conn: Connection, w: SignerWallet, so: Uint8Array, programKp: Keypair, log: (m: string) => void, resumeBuffer?: PublicKey, onBuffer?: (b: PublicKey) => void) {
+export interface TempKeyStore { load(): Keypair | null; save(k: Keypair | null): void }
+
+export async function deployProgram(
+  conn: Connection, w: SignerWallet, so: Uint8Array, programKp: Keypair, log: (m: string) => void,
+  resumeBuffer?: PublicKey, onBuffer?: (b: PublicKey) => void, tempStore?: TempKeyStore,
+) {
   const me = w.publicKey; const c = await costs(conn, so.length);
   if (await withRetry(() => conn.getAccountInfo(programKp.publicKey), log)) throw new Error("The program account already exists on this network. Nothing to do.");
-  let bufferPk: PublicKey;
-  let bh = await withRetry(() => conn.getLatestBlockhash("confirmed"), log);
+
+  // 1. Pick up an earlier buffer if we can still write to it, else start a new one.
+  let temp = tempStore?.load() ?? null;
+  let bufferPk: PublicKey | null = null;
+  const setupIxs: TransactionInstruction[] = [];
+  const setupSigners: Keypair[] = [];
   if (resumeBuffer) {
     const acc = await withRetry(() => conn.getAccountInfo(resumeBuffer, "confirmed"), log);
-    if (!acc || !acc.owner.equals(LOADER)) throw new Error("That upload buffer doesn't exist on this network.");
-    if (acc.data.length !== 37 + so.length) throw new Error("That buffer was made for a different program file.");
-    bufferPk = resumeBuffer;
-    log(`Resuming upload buffer ${bufferPk.toBase58()}`);
-  } else {
+    const auth = acc && acc.owner.equals(LOADER) ? bufferAuthority(acc.data) : null;
+    if (acc && auth && temp && auth.equals(temp.publicKey) && acc.data.length === 37 + so.length) {
+      bufferPk = resumeBuffer; log(`Resuming upload buffer ${bufferPk.toBase58()}`);
+    } else if (acc && auth && auth.equals(me)) {
+      log(`Closing old buffer ${resumeBuffer.toBase58()} so its ${(acc.lamports / 1e9).toFixed(4)} SOL comes back to you`);
+      setupIxs.push(closeBufferIx(resumeBuffer, me, me));
+    } else if (acc) log("That buffer can't be resumed from here; starting a fresh one.");
+  }
+  if (!bufferPk) {
+    temp = Keypair.generate(); tempStore?.save(temp);
     const buffer = Keypair.generate();
     bufferPk = buffer.publicKey;
-    log(`Creating upload buffer ${bufferPk.toBase58()}`);
-    const t0 = new Transaction({ feePayer: me, ...bh }).add(
+    setupIxs.push(
       SystemProgram.createAccount({ fromPubkey: me, newAccountPubkey: bufferPk, lamports: c.buffer, space: 37 + so.length, programId: LOADER }),
-      initBufferIx(bufferPk, me));
-    t0.partialSign(buffer);
+      initBufferIx(bufferPk, temp.publicKey),
+    );
+    setupSigners.push(buffer);
+    log(`New upload buffer ${bufferPk.toBase58()}, written by a temporary key`);
+  }
+  const tempBal = await withRetry(() => conn.getBalance(temp!.publicKey), log);
+  if (tempBal < FEE_FUND / 2) setupIxs.push(SystemProgram.transfer({ fromPubkey: me, toPubkey: temp!.publicKey, lamports: FEE_FUND - tempBal }));
+  if (setupIxs.length) {
+    log("Approve 1 of 2 in your wallet: fund the upload");
+    const bh0 = await withRetry(() => conn.getLatestBlockhash("confirmed"), log);
+    const t0 = new Transaction({ feePayer: me, ...bh0 }).add(...setupIxs);
+    if (setupSigners.length) t0.partialSign(...setupSigners);
     const signed0 = await w.signTransaction(t0);
+    const fresh = await withRetry(() => conn.getBlockHeight("confirmed"), log);
+    if (fresh > bh0.lastValidBlockHeight) throw new Error("That approval took too long and expired. Press Deploy again.");
     const s0 = await withRetry(() => conn.sendRawTransaction(signed0.serialize()), log);
-    await withRetry(() => conn.confirmTransaction({ signature: s0, ...bh }, "confirmed"), log);
+    const r0 = await withRetry(() => conn.confirmTransaction({ signature: s0, ...bh0 }, "confirmed"), log);
+    if (r0.value.err) throw new Error(`Funding failed: ${JSON.stringify(r0.value.err)}`);
   }
   onBuffer?.(bufferPk);
 
+  // 2. Write every missing chunk, signed by the temporary key. No wallet prompts.
   const all: { off: number; bytes: Uint8Array }[] = [];
   for (let off = 0; off < so.length; off += CHUNK) all.push({ off, bytes: so.subarray(off, off + CHUNK) });
   const missingNow = async () => {
-    const acc = await withRetry(() => conn.getAccountInfo(bufferPk, "confirmed"), log);
+    const acc = await withRetry(() => conn.getAccountInfo(bufferPk!, "confirmed"), log);
     const data = acc!.data.subarray(37);
     return all.filter(ch => !Buffer.from(data.subarray(ch.off, ch.off + ch.bytes.length)).equals(Buffer.from(ch.bytes)));
   };
   let chunks = await missingNow();
-  log(`${all.length - chunks.length} of ${all.length} chunks already in the buffer`);
+  log(`${all.length - chunks.length} of ${all.length} chunks already in the buffer. Uploading the rest (no approvals needed)…`);
+  let firstErr = "";
   for (let pass = 0; pass < 6 && chunks.length; pass++) {
-    const batches = Math.ceil(chunks.length / BATCH);
-    for (let i = 0; i < chunks.length; i += BATCH) {
-      bh = await withRetry(() => conn.getLatestBlockhash("confirmed"), log);
-      const txs = chunks.slice(i, i + BATCH).map(ch => new Transaction({ feePayer: me, ...bh }).add(writeIx(bufferPk, me, ch.off, ch.bytes)));
-      log(`Approve upload batch ${i / BATCH + 1} of ${batches} in your wallet`);
-      await sendBatch(conn, w, txs, bh, log);
+    let bh = await withRetry(() => conn.getLatestBlockhash("confirmed"), log);
+    let sentSince = 0;
+    const sigs: string[] = [];
+    for (let i = 0; i < chunks.length; i++) {
+      if (sentSince >= 40) { bh = await withRetry(() => conn.getLatestBlockhash("confirmed"), log); sentSince = 0; }
+      const t = new Transaction({ feePayer: temp!.publicKey, ...bh }).add(writeIx(bufferPk!, temp!.publicKey, chunks[i].off, chunks[i].bytes));
+      t.sign(temp!);
+      try {
+        sigs.push(await withRetry(() => conn.sendRawTransaction(t.serialize(), { skipPreflight: !(pass === 0 && i === 0), maxRetries: 3 }), log, 6));
+      } catch (e: any) {
+        const msg = String(e?.message ?? e).slice(0, 220);
+        if (!firstErr) { firstErr = msg; log(`  send error: ${msg}`); }
+      }
+      sentSince++;
+      if ((i + 1) % 25 === 0 || i === chunks.length - 1) log(`  sent ${i + 1}/${chunks.length}`);
+      await sleep(300);
     }
+    await sleep(3000);
     chunks = await missingNow();
     log(chunks.length ? `${chunks.length} chunks still missing, sending them again` : "Buffer verified byte for byte");
   }
-  if (chunks.length) throw new Error(`Some chunks never landed. Press Deploy again to resume buffer ${bufferPk.toBase58()}.`);
+  if (chunks.length) throw new Error(`Some chunks never landed${firstErr ? ` (${firstErr})` : ""}. Press Deploy again to resume buffer ${bufferPk.toBase58()}.`);
 
-  log("Approve the final deploy in your wallet");
+  // 3. Hand the buffer to the wallet, then the wallet deploys and becomes upgrade authority.
+  log("Handing the buffer to your wallet");
+  {
+    const bh = await withRetry(() => conn.getLatestBlockhash("confirmed"), log);
+    const t = new Transaction({ feePayer: temp!.publicKey, ...bh }).add(setAuthorityIx(bufferPk, temp!.publicKey, me));
+    t.sign(temp!);
+    const sig = await withRetry(() => conn.sendRawTransaction(t.serialize()), log);
+    const r = await withRetry(() => conn.confirmTransaction({ signature: sig, ...bh }, "confirmed"), log);
+    if (r.value.err) throw new Error(`Couldn't hand over the buffer: ${JSON.stringify(r.value.err)}`);
+  }
+  log("Approve 2 of 2 in your wallet: deploy");
   const programData = PublicKey.findProgramAddressSync([programKp.publicKey.toBuffer()], LOADER)[0];
-  bh = await withRetry(() => conn.getLatestBlockhash("confirmed"), log);
-  const tf = new Transaction({ feePayer: me, ...bh }).add(
+  const bhf = await withRetry(() => conn.getLatestBlockhash("confirmed"), log);
+  const tf = new Transaction({ feePayer: me, ...bhf }).add(
     SystemProgram.createAccount({ fromPubkey: me, newAccountPubkey: programKp.publicKey, lamports: c.program, space: 36, programId: LOADER }),
     deployIx(me, programData, programKp.publicKey, bufferPk, me, c.maxLen));
   tf.partialSign(programKp);
   const signedF = await w.signTransaction(tf);
   const sf = await withRetry(() => conn.sendRawTransaction(signedF.serialize()), log);
-  const r = await withRetry(() => conn.confirmTransaction({ signature: sf, ...bh }, "confirmed"), log);
-  if (r.value.err) throw new Error(JSON.stringify(r.value.err));
+  const rf = await withRetry(() => conn.confirmTransaction({ signature: sf, ...bhf }, "confirmed"), log);
+  if (rf.value.err) throw new Error(`Deploy failed: ${JSON.stringify(rf.value.err)}`);
   log(`Deployed ${programKp.publicKey.toBase58()}\nUpgrade authority: ${me.toBase58()}\nTransaction: ${sf}`);
+
+  // 4. Return the temporary key's leftover fee money.
+  try {
+    const left = await withRetry(() => conn.getBalance(temp!.publicKey), log);
+    if (left > 5000) {
+      const bh = await withRetry(() => conn.getLatestBlockhash("confirmed"), log);
+      const t = new Transaction({ feePayer: temp!.publicKey, ...bh }).add(SystemProgram.transfer({ fromPubkey: temp!.publicKey, toPubkey: me, lamports: left - 5000 }));
+      t.sign(temp!);
+      await withRetry(() => conn.sendRawTransaction(t.serialize()), log);
+      log(`Returned ${((left - 5000) / 1e9).toFixed(6)} SOL of unused fee money to your wallet`);
+    }
+    tempStore?.save(null);
+  } catch { /* harmless: a few thousandths of devnet SOL */ }
   return sf;
 }

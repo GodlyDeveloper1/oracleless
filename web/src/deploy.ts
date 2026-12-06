@@ -27,12 +27,12 @@ async function refresh() {
   try { c = so ? await costs(conn, so.length) : null; bal = me ? await withRetry(() => conn.getBalance(me)) : 0; }
   catch (e: any) { $("#cost").innerHTML = `<p>Couldn't reach the RPC: ${String(e?.message ?? e).slice(0, 160)}. Wait a minute or paste your own RPC URL above.</p>`; return; }
   $("#cost").innerHTML = c ? `
-    <p><b>Program size:</b> ${so!.length.toLocaleString()} bytes, ${c.txs} transactions, about ${Math.ceil((c.txs - 2) / BATCH) + 2} wallet prompts.</p>
+    <p><b>Program size:</b> ${so!.length.toLocaleString()} bytes, ${c.txs} transactions, 2 wallet approvals.</p>
     <p><b>Spent for good:</b> ${sol(c.net)} SOL (program data rent ${sol(c.programData)} + program account ${sol(c.program)} + fees ${sol(c.fees)}).</p>
     <p><b>Needed in the wallet at the peak:</b> ${sol(c.peak)} SOL. The upload buffer's ${sol(c.buffer)} SOL comes back when the deploy finishes.</p>
     <p><b>Your wallet:</b> ${me ? `${me.toBase58()} holds ${sol(bal)} SOL on ${net()}` : "not connected"}.</p>` : "<p>Choose the program file to see the exact cost.</p>";
   const resuming = !!($("#buf") as HTMLInputElement).value.trim();
-  ($("#go") as HTMLButtonElement).disabled = !(c && programKp && me && (resuming ? bal >= c.net : bal >= c.peak));
+  ($("#go") as HTMLButtonElement).disabled = !(c && programKp && me && (resuming ? bal >= c.net + 0.015e9 : bal >= c.peak + 0.015e9));
 }
 
 async function deploy() {
@@ -42,7 +42,12 @@ async function deploy() {
     const b = ($("#buf") as HTMLInputElement).value.trim();
     let resume: PublicKey | undefined; if (b) resume = new PublicKey(b);
     await deployProgram(conn, { publicKey: W.pubkey()!, signTransaction: t => p.signTransaction(t), signAllTransactions: t => p.signAllTransactions(t) }, so!, programKp!, log, resume,
-      pk => { ($("#buf") as HTMLInputElement).value = pk.toBase58(); store.set("oracleless.buffer." + net(), pk.toBase58()); });
+      pk => { ($("#buf") as HTMLInputElement).value = pk.toBase58(); store.set("oracleless.buffer." + net(), pk.toBase58()); },
+      {
+        // Kept in this browser only so an interrupted upload can resume; it only ever holds a few thousandths of a SOL.
+        load: () => { const v = store.get("oracleless.temp." + net()); try { return v ? Keypair.fromSecretKey(Uint8Array.from(JSON.parse(v))) : null; } catch { return null; } },
+        save: k => store.set("oracleless.temp." + net(), k ? JSON.stringify(Array.from(k.secretKey)) : ""),
+      });
     store.set("oracleless.buffer." + net(), "");
     $("#done").hidden = false;
   } catch (e: any) { log("Stopped: " + (e?.message ?? e)); }
