@@ -96,13 +96,39 @@ export async function sendAll(conn: Connection, groups: TransactionInstruction[]
   });
   const signed = txs.length === 1 ? [await provider.signTransaction(txs[0])] : await provider.signAllTransactions(txs);
   const sigs: string[] = [];
-  for (const t of signed) {
-    const sig = await conn.sendRawTransaction(t.serialize(), { skipPreflight: false, maxRetries: 5 });
-    const res = await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
-    if (res.value.err) throw new Error(`Transaction failed: ${JSON.stringify(res.value.err)}`);
-    sigs.push(sig);
-  }
+  for (const t of signed) sigs.push(await sendAndConfirm(conn, t));
   return sigs;
+}
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+/**
+ * Send a signed transaction and wait until it lands. A wallet may swap in a newer
+ * blockhash from its own node, which our RPC can briefly not know yet ("Blockhash
+ * not found"), so we resend the same signed bytes for a few seconds instead of failing.
+ */
+async function sendAndConfirm(conn: Connection, t: Transaction): Promise<string> {
+  const raw = t.serialize();
+  let sig = "";
+  for (let i = 0; ; i++) {
+    try { sig = await conn.sendRawTransaction(raw, { skipPreflight: false, preflightCommitment: "processed", maxRetries: 5 }); break; }
+    catch (e: any) {
+      const msg = String(e?.message ?? e);
+      if (/Blockhash not found|block height exceeded|429|Too many/i.test(msg) && i < 6) { await sleep(1500); continue; }
+      if (/Blockhash not found/i.test(msg)) { sig = await conn.sendRawTransaction(raw, { skipPreflight: true, maxRetries: 5 }); break; }
+      throw e;
+    }
+  }
+  // Poll by signature: works whatever blockhash the wallet ended up using.
+  const start = Date.now();
+  while (Date.now() - start < 75_000) {
+    const st = (await conn.getSignatureStatuses([sig])).value[0];
+    if (st?.err) throw new Error(`Transaction failed: ${JSON.stringify(st.err)}`);
+    if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) return sig;
+    if (Date.now() - start > 8000 && (Date.now() - start) % 8000 < 1600) { try { await conn.sendRawTransaction(raw, { skipPreflight: true }); } catch { /* already landed or expired */ } }
+    await sleep(1500);
+  }
+  throw new Error("The network didn't confirm the transaction in time. Check the market page; if nothing changed, try again.");
 }
 
 /** Raw access for the deploy page (signAllTransactions in batches). */
