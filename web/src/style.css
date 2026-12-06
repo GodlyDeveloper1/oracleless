@@ -301,3 +301,22 @@ p a, .facts a { overflow-wrap: anywhere; }
 .use:hover .dim, .use:hover .k, .use:hover .go { color: #000; }
 
 @media (max-width: 520px) { .lane-h b { font-size: 20px; } .vs { font-size: 12px; } }
+
+/* ---------- wallet picker ---------- */
+.wpick { position: fixed; inset: 0; z-index: 80; background: rgba(0, 0, 0, .78); display: grid; place-items: center; padding: 20px; opacity: 0; transition: opacity .2s ease; }
+.wpick.on { opacity: 1; }
+.wpick-box { width: min(420px, 100%); background: #000; border: 1px solid var(--line-2); border-top: 6px solid var(--yellow); transform: translateY(14px); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
+.wpick.on .wpick-box { transform: none; }
+.wpick-head { display: flex; justify-content: space-between; align-items: center; padding: 18px 20px 6px; }
+.wpick-head b { font-weight: 800; font-size: 20px; letter-spacing: -0.02em; }
+.wpick-x { background: none; border: 0; font-size: 28px; line-height: 1; padding: 2px 8px; color: var(--dim); }
+.wpick-x:hover { color: #fff; }
+.wpick-sub { padding: 0 20px 16px; font-size: 13px; color: var(--dim); }
+.wpick-list { border-top: 1px solid var(--line); }
+.wpick-item { width: 100%; display: flex; align-items: center; gap: 14px; padding: 16px 20px; background: #000; border: 0; border-bottom: 1px solid var(--line); text-align: left; text-decoration: none; font-weight: 700; font-size: 16px; transition: background .15s; }
+.wpick-item i { width: 26px; height: 26px; flex: none; }
+.wpick-item span { flex: 1; }
+.wpick-item em { font-style: normal; font-size: 12px; font-weight: 700; color: var(--yellow); }
+.wpick-item.off em { color: var(--dim); }
+.wpick-item.off span { color: var(--dim); }
+.wpick-item:hover { background: rgba(255, 255, 255, .07); }

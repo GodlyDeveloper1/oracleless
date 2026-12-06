@@ -678,5 +678,6 @@ function route() {
 }
 window.addEventListener("hashchange", route);
 route();
+W.restore();
 renderTicker([]);
 loadQuestions().then(renderTicker).catch(() => {});
