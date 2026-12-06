@@ -261,3 +261,43 @@ pre.log { border: 1px solid var(--line-2); padding: 14px; min-height: 160px; max
 }
 p a, .facts a { overflow-wrap: anywhere; }
 @media (max-width: 520px) { .net { display: none; } .bar .in { gap: 12px; } .bar .btn { margin-left: auto; padding: 10px 14px; } }
+
+/* ---------- front page: resolution race, cases, uses ---------- */
+.race { display: grid; gap: 26px; margin-top: 26px; }
+.lane-h { display: flex; justify-content: space-between; font-weight: 700; font-size: 14px; }
+.lane-h b { font-weight: 200; font-size: 28px; letter-spacing: -0.03em; line-height: 1; }
+.lane .track { position: relative; height: 34px; margin: 10px 0 8px; border: 1px solid var(--line-2); overflow: hidden; }
+.lane .track i { position: absolute; inset: 0 auto 0 0; width: 0; }
+.lane .track .slow { background: var(--red); }
+.lane .track .fast { background: var(--yellow); }
+#race.go .slow { transition: width 5.2s linear .7s; width: 100%; }
+#race.go .fast { transition: width 1.25s cubic-bezier(.2, .8, .2, 1) .7s; width: 100%; }
+.lane .seg { position: absolute; top: 50%; transform: translateY(-50%); padding-left: 8px; font-size: 11px; font-weight: 700; white-space: nowrap; color: #fff; }
+.lane .track .fast ~ .seg { color: #000; opacity: 0; transition: opacity .3s ease 1.9s; }
+#race.go .fast ~ .seg { opacity: 1; }
+.h-sell { max-width: 13ch; font-size: clamp(46px, 6.2vw, 98px) !important; }
+.vs { display: grid; grid-template-columns: 1.1fr 1fr 1fr; margin-top: 28px; border-top: 1px solid var(--line); font-size: 14px; font-weight: 600; }
+.vs > div { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.vs > div:nth-child(3n) { color: var(--yellow); }
+.vs > div:nth-child(3n+2):not(.dim) { color: var(--red); }
+.lane-f { font-size: 13px; }
+.lane-f a { color: var(--ink); }
+.stamp {
+  position: absolute; right: 6px; top: 22px; font-size: 18px; padding: 4px 12px; transform: rotate(-8deg) scale(1.6); opacity: 0;
+  border: 3px solid var(--blue); color: var(--blue); font-weight: 900; font-size: 22px; padding: 6px 14px; letter-spacing: -0.02em; pointer-events: none;
+  transition: transform .35s cubic-bezier(.2, 1.6, .4, 1), opacity .2s;
+}
+.stamp.on { opacity: 1; transform: rotate(-8deg) scale(1); background: #000; }
+.case { text-decoration: none; display: flex; flex-direction: column; gap: 10px; transition: background .2s; }
+.case:hover { background: rgba(255, 46, 46, .08); }
+.case-n { font-weight: 200; font-size: clamp(40px, 4.4vw, 60px); letter-spacing: -0.045em; line-height: 1; color: var(--red); }
+.case p { color: var(--dim); font-size: 15px; }
+.case .src { margin-top: auto; font-size: 12px; font-weight: 700; color: var(--dim); text-decoration: underline; text-underline-offset: 3px; }
+.sec-tile { display: flex; flex-direction: column; justify-content: center; }
+.use { text-decoration: none; display: flex; flex-direction: column; gap: 10px; min-height: 210px; transition: background .2s; }
+.use h3 { font-size: 21px; line-height: 1.2; }
+.use .go { margin-top: auto; font-weight: 700; font-size: 14px; color: var(--yellow); }
+.use:hover { background: var(--yellow); color: #000; }
+.use:hover .dim, .use:hover .k, .use:hover .go { color: #000; }
+
+@media (max-width: 520px) { .lane-h b { font-size: 20px; } .vs { font-size: 12px; } }

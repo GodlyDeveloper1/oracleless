@@ -178,55 +178,129 @@ function stateLabel(q: O.QuestionState) {
 // Home
 // ---------------------------------------------------------------------------
 async function viewHome() {
+  const SRC = {
+    polyDocs: "https://docs.polymarket.com/developers/resolution/UMA",
+    ukraine: "https://www.theblock.co/post/348171/polymarket-says-governance-attack-by-uma-whale-to-hijack-a-bets-resolution-is-unprecedented",
+    strategy: "https://cointelegraph.com/news/polymarket-dispute-strategys-bitcoin-sale-resolves-no",
+    wsj: "https://financemagnates.com/fintech/polymarkets-arbitration-model-faces-conflict-of-interest-questions",
+  };
+  const USES = [
+    { tpl: "balance", who: "DAOs and treasuries", q: "Will the treasury still hold 2M USDC on 1 March?", how: "Reads the treasury's token account balance" },
+    { tpl: "balance", who: "DeFi protocols", q: "Will the vault pass $50M deposited by the end of Q1?", how: "Reads the vault's token account" },
+    { tpl: "supply", who: "Token launches", q: "Will the burn take supply under 900M by launch day?", how: "Reads the mint's total supply" },
+    { tpl: "sol", who: "Anyone watching a wallet", q: "Will this wallet hold more than 10,000 SOL on Friday?", how: "Reads the account's lamports" },
+    { tpl: "pm", who: "Traders", q: "Will that other market resolve YES?", how: "Reads another pm-AMM market's outcome" },
+    { tpl: "custom", who: "Builders", q: "Any number stored in any account", how: "Pick the bytes yourself" },
+  ];
+
   app.innerHTML = `<div class="frame">
     <div class="bento">
-      <div class="tile span8 hero-tile">
-        <h1>${U.words("Markets that settle from Solana itself.")}</h1>
-        <p class="lede">Lots of questions are already answered in account state: how much a vault holds, a token's supply, how another market resolved. Oracleless reads the answer <b>straight from the account</b> when the deadline passes. No oracle, no vote, no dispute window.</p>
-        <div class="ctas"><a class="btn solid" href="#/new">Create a market</a><a class="btn" href="#/how">See how it settles</a></div>
+      <div class="tile span7 hero-tile">
+        <h1 class="h-sell">${U.words("Nobody should vote on who won.")}</h1>
+        <p class="lede">On today's prediction markets a proposer, a dispute and finally a token vote decide the outcome. It is slow, it costs bonds, and it has gone wrong. <b>When the answer already lives on Solana, Oracleless lets the chain settle it</b>: in under a minute, for a fraction of a cent, with no oracle, no vote and no way to overrule it.</p>
+        <div class="ctas"><a class="btn yel" href="#/new">Create a market</a><a class="btn" href="#markets">Trade open markets</a></div>
       </div>
-      <div class="tile span4 hatch" style="display:flex;flex-direction:column;justify-content:space-between;gap:24px">
-        <div class="k"><span>Who can resolve a market</span><b>Nobody</b></div>
-        <div>
-          <div class="big">0</div>
-          <p class="dim" style="margin-top:10px;max-width:30ch">wallets hold a resolution key. Each pm-AMM market's authority is a program address that only <b style="color:#fff">settle</b> can sign for.</p>
+      <div class="tile span5 noright" id="race">
+        <div class="k"><span>From deadline to payout</span><b>Same question, two systems</b></div>
+        <div class="race">
+          <div class="lane">
+            <div class="lane-h"><span>Oracle vote (Polymarket + UMA)</span><b id="tClock">Proposed</b></div>
+            <div class="track"><i class="slow"></i>
+              <span class="seg" style="left:0">Proposal</span><span class="seg" style="left:22%">2h challenge</span><span class="seg" style="left:48%">Dispute</span><span class="seg" style="left:72%">Token vote</span></div>
+            <div class="lane-f dim">About 2 hours if nobody disputes. <a href="${SRC.polyDocs}" target="_blank" rel="noopener">4–6 days</a> if someone does. Bonds of $750 a side.</div>
+          </div>
+          <div class="lane" style="position:relative">
+            <div class="lane-h"><span>Oracleless</span><b id="oClock">0s</b></div>
+            <div class="track"><i class="fast"></i><span class="seg" style="left:0">3 readings</span><span class="seg" style="left:62%">Settle</span></div>
+            <div class="lane-f dim">Three readings 20 slots apart, then settle. About 20 seconds and four transaction fees, roughly 0.00002 SOL.</div>
+            <div class="stamp" id="stamp">Paid out</div>
+          </div>
         </div>
-        <div class="k"><span>Readings per market</span><b>3, 20+ slots apart</b></div>
+        <div class="vs">
+          <div></div><div class="dim">Oracle vote</div><div>Oracleless</div>
+          <div class="dim">Who decides</div><div>Token holders</div><div>The account itself</div>
+          <div class="dim">Can it be overruled</div><div>Yes, by a vote</div><div>No</div>
+          <div class="dim">Cost to settle</div><div>$750 bonds</div><div>~0.00002 SOL</div>
+        </div>
       </div>
-      <div class="tile span12 cross" style="padding-bottom:22px">
-        <div class="k"><span><b>JitoSOL mint</b>, read live from mainnet. One column of dots per byte.</span><span id="heroMeta">Reading account…</span></div>
-        <canvas class="skyline" id="sky" style="margin-top:18px"></canvas>
-        <div class="legend"><span><i style="background:#ffd400"></i>Bytes 36–43: total supply, the field a market would watch</span><span><i style="background:#fff"></i>Other bytes</span></div>
-      </div>
-      <div class="tile span4"><div class="k"><span>Decoded supply</span><span>u64, little endian</span></div><div class="mid" id="hval" style="margin-top:16px">…</div><div class="dim" style="margin-top:6px;font-size:14px">JitoSOL</div></div>
-      <div class="tile span4"><div class="k"><span>Settles through</span></div><div class="mid" style="margin-top:16px">pm-AMM</div><div class="dim" style="margin-top:6px;font-size:14px">The $PREDICT engine, Paradigm's dynamic AMM, resolved by CPI</div></div>
-      <div class="tile span4 noright"><div class="k"><span>Markets on devnet</span></div><div class="mid" id="mcount" style="margin-top:16px">…</div><div class="dim" style="margin-top:6px;font-size:14px" id="mcount2">loading</div></div>
     </div>
-    <div class="sec-head reveal"><h2>Open markets</h2><p class="lede" style="margin-top:14px">Every market below reads the account it names. Anyone can record the readings and settle it.</p></div>
+
+    <div class="bento">
+      <div class="tile span12" style="padding-top:28px;padding-bottom:10px"><div class="k"><span>It has already gone wrong</span><span>Reported cases on Polymarket</span></div></div>
+      <a class="tile span4 case reveal" href="${SRC.ukraine}" target="_blank" rel="noopener">
+        <div class="case-n">$7M</div><h3>Ukraine mineral deal, March 2025</h3>
+        <p>A market at 9% YES resolved YES after a large UMA holder swung the vote. Polymarket called it unprecedented and issued no refunds.</p><span class="src">The Block</span></a>
+      <a class="tile span4 case reveal" href="${SRC.strategy}" target="_blank" rel="noopener" style="transition-delay:.08s">
+        <div class="case-n">2 rounds</div><h3>Did Strategy sell Bitcoin?</h3>
+        <p>Token holders voted NO after two dispute rounds, even though Strategy later disclosed it sold 32 BTC inside the window.</p><span class="src">Cointelegraph</span></a>
+      <a class="tile span4 case noright reveal" href="${SRC.wsj}" target="_blank" rel="noopener" style="transition-delay:.16s">
+        <div class="case-n">60%</div><h3>Voters are also bettors</h3>
+        <p>A Wall Street Journal analysis found at least 60% of active UMA voters are linked to Polymarket accounts.</p><span class="src">Finance Magnates, citing the WSJ</span></a>
+    </div>
+
+    <div class="bento">
+      <div class="tile span4 sec-tile">
+        <h2 style="font-size:clamp(30px,3.6vw,48px)">Many questions are already answered on chain.</h2>
+        <p class="dim" style="margin-top:16px">Vault deposits, token supply, a treasury's balance and how a market resolved are all numbers stored in Solana accounts. Nobody needs to report them. They just need to be read at the right time.</p>
+      </div>
+      <div class="tile span8 noright cross">
+        <div class="k"><span><b>JitoSOL mint</b>, read live from mainnet. One column of dots per byte.</span><span id="heroMeta">Reading account…</span></div>
+        <canvas class="skyline" id="sky" style="margin-top:16px;height:clamp(150px,18vw,220px)"></canvas>
+        <div class="legend"><span><i style="background:#ffd400"></i>Bytes 36–43 hold the total supply: <b id="hval" style="color:#fff">…</b></span><span>A market on this number settles itself.</span></div>
+      </div>
+    </div>
+
+    <div class="bento steps">
+      <div class="tile span4 reveal"><div class="n">1</div><h3>Point at the answer</h3><p>Name the account, the program that must own it and the bytes that hold the number. The program reads it once at creation, so a market can never point at something it can't read.</p></div>
+      <div class="tile span4 reveal" style="transition-delay:.08s"><div class="n">2</div><h3>Trade on the pm-AMM</h3><p>YES and NO trade on the $PREDICT pm-AMM. Its resolution authority is an Oracleless program address, so no person holds the key.</p></div>
+      <div class="tile span4 noright reveal" style="transition-delay:.16s"><div class="n">3</div><h3>Anyone settles it</h3><p>After the deadline anyone records three readings at least 20 slots apart. The median decides, so a value held for one slot can't win the market.</p></div>
+    </div>
+
+    <div class="sec-head reveal"><h2>What you can ask</h2><p class="lede" style="margin-top:14px">Pick one to open the market builder with that template ready.</p></div>
+    <div class="bento uses">${USES.map((u, i) => `
+      <a class="tile span4 use reveal${(i + 1) % 3 === 0 ? " noright" : ""}" href="#/new/${u.tpl}" style="transition-delay:${(i % 3) * 0.06}s">
+        <div class="k"><span>${u.who}</span></div><h3>${u.q}</h3><p class="dim">${u.how}</p><span class="go">Create this market</span></a>`).join("")}
+    </div>
+
+    <div class="sec-head reveal" id="markets"><h2>Open markets</h2><p class="lede" style="margin-top:14px">Live on devnet. Trade them, or record a reading once a deadline passes.</p></div>
     <div class="mlist" id="mlist"><div class="empty">Loading markets from devnet…</div></div>
+    <div class="tile span12" style="border-right:0"><p class="dim" style="font-size:14px;max-width:80ch">Oracleless is for facts that live on Solana. Questions about the outside world, like elections or sports, still need an oracle.</p></div>
   </div>`;
   U.reveals();
+
+  // Resolution race: one orchestrated moment when the hero loads.
+  const raceStart = performance.now();
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const tClock = $("#tClock"), oClock = $("#oClock");
+  const raceTick = (t: number) => {
+    const k = reduce ? 1 : Math.min(1, (t - raceStart - 700) / 5200);
+    if (k < 0) { requestAnimationFrame(raceTick); return; }
+    const fastK = Math.min(1, k * 4.2);
+    oClock.textContent = fastK < 1 ? `${Math.round(fastK * 20)}s` : "~20s";
+    tClock.textContent = k < 0.22 ? "Proposed" : k < 0.48 ? "Waiting 2h" : k < 0.72 ? "Disputed" : k < 1 ? "Voting" : "Up to 6 days";
+    if (fastK >= 1) $("#stamp").classList.add("on");
+    if (k < 1) requestAnimationFrame(raceTick);
+  };
+  requestAnimationFrame(() => { $("#race").classList.add("go"); requestAnimationFrame(raceTick); });
 
   const JITOSOL = new PublicKey("J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn");
   MAINNET.getAccountInfo(JITOSOL).then(info => {
     if (!info) throw new Error("no account");
-    stops.push(U.skyline($("#sky") as HTMLCanvasElement, info.data, { offset: 36, width: 8 }, { delay: 500 }));
+    stops.push(U.skyline($("#sky") as HTMLCanvasElement, info.data, { offset: 36, width: 8 }, { delay: 300 }));
     $("#heroMeta").textContent = `${info.data.length} bytes, owned by the Token program`;
-    setTimeout(() => U.countUp($("#hval"), Number(info.data.readBigUInt64LE(36)) / 1e9, 0), 900);
+    U.countUp($("#hval"), Number(info.data.readBigUInt64LE(36)) / 1e9, 0, " JitoSOL");
   }).catch(() => {
     const demo = new Uint8Array(82);
     for (let i = 0; i < 36; i++) demo[i] = (i * 53) % 256;
     demo.set([0x8c, 0x1f, 0x52, 0x7e, 0x1c, 0x2b, 0x0f, 0x00], 36); demo[44] = 9; demo[45] = 1;
-    stops.push(U.skyline($("#sky") as HTMLCanvasElement, demo, { offset: 36, width: 8 }, { delay: 500 }));
+    stops.push(U.skyline($("#sky") as HTMLCanvasElement, demo, { offset: 36, width: 8 }, { delay: 300 }));
     $("#heroMeta").textContent = "Mainnet RPC busy, showing the mint layout";
-    $("#hval").textContent = "Supply";
+    $("#hval").textContent = "the supply";
   });
 
   try {
     const rows = await loadQuestions();
     renderTicker(rows);
-    $("#mcount").textContent = String(rows.length);
-    $("#mcount2").textContent = `${rows.filter(r => !r.q.settled).length} open, ${rows.filter(r => r.q.settled).length} settled`;
     const list = $("#mlist");
     if (!rows.length) { list.innerHTML = `<div class="empty">No markets yet. <a href="#/new">Create the first one.</a></div>`; return; }
     list.innerHTML = rows.map(({ q, m }) => {
@@ -239,10 +313,11 @@ async function viewHome() {
     }).join("");
     U.reveals(list);
   } catch (e) {
-    $("#mcount").textContent = "—"; $("#mcount2").textContent = "devnet unreachable";
     $("#mlist").innerHTML = `<div class="empty">Couldn't load markets from devnet: ${esc(errText(e))}. Reload to try again.</div>`;
   }
 }
+
+//
 
 // ---------------------------------------------------------------------------
 // How it settles
@@ -293,7 +368,8 @@ function viewHow() {
 // ---------------------------------------------------------------------------
 // ----- create -----
 async function viewNew() {
-  let tpl = TEMPLATES[1];
+  const want = location.hash.split("/")[2];
+  let tpl = TEMPLATES.find(t => t.id === want) ?? TEMPLATES[1];
   let info: AccountInfo<Buffer> | null = null;
   let units = { decimals: 0, unit: "" };
   let cmp: O.Cmp = O.Cmp.Gte;
@@ -350,6 +426,7 @@ async function viewNew() {
     tplsEl.querySelectorAll<HTMLButtonElement>(".tpl").forEach(b => b.onclick = () => { tpl = TEMPLATES.find(t => t.id === b.dataset.t)!; drawTpls(); $("#customRow").hidden = tpl.id !== "custom"; load(); });
   };
   drawTpls();
+  $("#customRow").hidden = tpl.id !== "custom";
 
   const spec = (): O.Spec | null => {
     if (!info) return null;
@@ -592,6 +669,7 @@ function route() {
   clearInterval(pollTimer); stopAll();
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   renderBar();
+  if (location.hash === "#markets") { if (!document.querySelector("#mlist")) viewHome(); setTimeout(() => document.querySelector("#markets")?.scrollIntoView({ behavior: "smooth" }), 60); return; }
   window.scrollTo({ top: 0 });
   if (parts[0] === "new") return viewNew();
   if (parts[0] === "how") return viewHow();
