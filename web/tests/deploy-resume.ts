@@ -3,6 +3,9 @@ import { Connection, Keypair, LAMPORTS_PER_SOL, Transaction, PublicKey } from "@
 import { readFileSync } from "fs";
 import { deployProgram } from "../src/lib/deployer";
 const conn = new Connection("http://127.0.0.1:8899", "confirmed");
+// Behave like a busy public RPC: reject 30% of sends with 429.
+const realSend = conn.sendRawTransaction.bind(conn);
+(conn as any).sendRawTransaction = async (...a: any[]) => { if (Math.random() < 0.3) throw new Error("429 Too many requests (simulated)"); return realSend(...a as [any, any]); };
 const kp = Keypair.generate();
 let batches = 0, failAfter = 1;
 const wallet = {

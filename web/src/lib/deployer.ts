@@ -1,5 +1,7 @@
 // Upgradeable-loader deploy driven by any wallet that can sign transactions.
 import { Buffer } from "buffer";
+import bs58 from "bs58";
+const bs58encode = (b: Uint8Array) => bs58.encode(b);
 import { Connection, Keypair, PublicKey, SystemProgram, TransactionInstruction, Transaction, SYSVAR_RENT_PUBKEY, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 
 export interface SignerWallet {
@@ -9,7 +11,7 @@ export interface SignerWallet {
 }
 export const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 export const CHUNK = 950;
-export const BATCH = 60;
+export const BATCH = 25;
 const u32 = (v: number) => { const b = Buffer.alloc(4); b.writeUInt32LE(v); return b; };
 const u64 = (v: number) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); return b; };
 
@@ -60,20 +62,48 @@ export async function costs(conn: Connection, soLen: number) {
   return { maxLen, buffer, programData, program, txs, fees, net: programData + program + fees, peak: buffer + programData + program + fees };
 }
 
-async function sendBatch(conn: Connection, w: SignerWallet, txs: Transaction[], log: (m: string) => void) {
+/**
+ * Send one signed batch: one transaction at a time, paced for free-tier RPCs,
+ * re-sending anything unconfirmed while the blockhash is still valid, and
+ * reporting the first real error instead of hiding it.
+ */
+async function sendBatch(conn: Connection, w: SignerWallet, txs: Transaction[], bh: { blockhash: string; lastValidBlockHeight: number }, log: (m: string) => void) {
+  const nIx = txs[0].instructions.length;
   const signed = await w.signAllTransactions(txs);
-  let done = 0;
-  // A few at a time, with backoff, so public RPCs don't rate-limit us.
-  const queue = [...signed];
-  const worker = async () => {
-    while (queue.length) {
-      const t = queue.shift()!;
-      try { await withRetry(() => conn.sendRawTransaction(t.serialize(), { skipPreflight: true, maxRetries: 5 }), undefined, 6); } catch { /* verified below */ }
-      done++; if (done % 20 === 0 || done === signed.length) log(`  sent ${done}/${signed.length}`);
-      await sleep(120);
+  const changed = signed.find(t => t.instructions.length !== nIx);
+  if (changed) log(`  note: the wallet added ${changed.instructions.length - nIx} instruction(s) to each transaction`);
+  const raw = signed.map(t => { try { return t.serialize(); } catch (e: any) { log(`  couldn't serialize a transaction: ${e.message}`); return null; } });
+  const sigs = signed.map(t => t.signature ? bs58encode(t.signature) : "");
+  let firstErr = "";
+  const pending = new Set(raw.map((_, i) => i).filter(i => raw[i]));
+  for (let round = 0; round < 4 && pending.size; round++) {
+    const height = await withRetry(() => conn.getBlockHeight("confirmed"), log);
+    if (height > bh.lastValidBlockHeight) { log("  signatures expired before they landed; re-signing the rest"); break; }
+    let n = 0;
+    for (const i of pending) {
+      try {
+        // Simulate the very first one so a real program error is shown.
+        await withRetry(() => conn.sendRawTransaction(raw[i]!, { skipPreflight: !(round === 0 && n === 0), maxRetries: 3 }), log, 5);
+      } catch (e: any) {
+        const msg = String(e?.message ?? e).slice(0, 220);
+        if (!firstErr) { firstErr = msg; log(`  send error: ${msg}`); }
+      }
+      n++; if (n % 10 === 0) log(`  sent ${n}/${pending.size}`);
+      await sleep(350);
     }
-  };
-  await Promise.all([worker(), worker(), worker()]);
+    await sleep(2500);
+    // Check what landed.
+    const ids = [...pending];
+    for (let k = 0; k < ids.length; k += 200) {
+      const st = await withRetry(() => conn.getSignatureStatuses(ids.slice(k, k + 200).map(i => sigs[i])), log);
+      st.value.forEach((v, j) => {
+        const i = ids[k + j];
+        if (v?.err) { if (!firstErr) { firstErr = JSON.stringify(v.err); log(`  on-chain error: ${firstErr}`); } pending.delete(i); }
+        else if (v && (v.confirmationStatus === "confirmed" || v.confirmationStatus === "finalized")) pending.delete(i);
+      });
+    }
+    log(`  ${raw.length - pending.size}/${raw.length} landed`);
+  }
 }
 
 export async function deployProgram(conn: Connection, w: SignerWallet, so: Uint8Array, programKp: Keypair, log: (m: string) => void, resumeBuffer?: PublicKey, onBuffer?: (b: PublicKey) => void) {
@@ -110,15 +140,14 @@ export async function deployProgram(conn: Connection, w: SignerWallet, so: Uint8
   };
   let chunks = await missingNow();
   log(`${all.length - chunks.length} of ${all.length} chunks already in the buffer`);
-  for (let pass = 0; pass < 4 && chunks.length; pass++) {
+  for (let pass = 0; pass < 6 && chunks.length; pass++) {
     const batches = Math.ceil(chunks.length / BATCH);
     for (let i = 0; i < chunks.length; i += BATCH) {
       bh = await withRetry(() => conn.getLatestBlockhash("confirmed"), log);
       const txs = chunks.slice(i, i + BATCH).map(ch => new Transaction({ feePayer: me, ...bh }).add(writeIx(bufferPk, me, ch.off, ch.bytes)));
       log(`Approve upload batch ${i / BATCH + 1} of ${batches} in your wallet`);
-      await sendBatch(conn, w, txs, log);
+      await sendBatch(conn, w, txs, bh, log);
     }
-    await sleep(4000);
     chunks = await missingNow();
     log(chunks.length ? `${chunks.length} chunks still missing, sending them again` : "Buffer verified byte for byte");
   }
