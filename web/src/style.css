@@ -315,3 +315,29 @@ pre.log { border-radius: var(--r-sm); background: var(--card-2); padding: 14px; 
   .badge { font-size: 11px; }
   .topbar .right .btn.sm { display: none; }
 }
+
+/* hero: headline left, problem and solution right, first screen */
+.hero2 { display: grid; grid-template-columns: 1.05fr 1fr; gap: 28px 44px; text-align: left; align-items: center; padding-top: clamp(40px, 6vw, 72px); }
+.hero2 h1 { margin: 20px 0 0; font-size: clamp(40px, 5vw, 70px); max-width: 12ch; }
+.hero2 p.lede { margin: 22px 0 0; max-width: 46ch; }
+.hero2 .ctas { justify-content: flex-start; }
+.h-right { display: grid; gap: 12px; opacity: 0; animation: fadeup .9s ease .5s forwards; }
+.ps { border-radius: 20px; padding: 20px 22px; border: 1px solid var(--line); background: var(--card); }
+.ps.prob { border-color: rgba(255, 46, 46, .45); }
+.ps.sol { background: var(--yellow); color: #000; border-color: var(--yellow); }
+.ps-k { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; }
+.ps-k i { width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+.ps.prob .ps-k { color: var(--red); }
+.ps.sol .ps-k i { background: #000; }
+.ps h3 { font-weight: 600; font-size: 20px; letter-spacing: -0.03em; line-height: 1.2; margin-top: 8px; }
+.ps p { font-size: 13.5px; margin-top: 8px; color: var(--dim); }
+.ps.sol p { color: rgba(0, 0, 0, .72); }
+.ps-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+.ps-stats div { border-radius: 12px; padding: 10px 12px; background: var(--card-2); }
+.ps.sol .ps-stats div { background: rgba(0, 0, 0, .1); }
+.ps-stats b { display: block; font-weight: 600; font-size: 16px; letter-spacing: -0.03em; }
+.ps.prob .ps-stats b { color: var(--red); }
+.ps-stats span { font-size: 11px; font-weight: 600; opacity: .7; }
+.hero2 .shot-wrap { margin-top: 40px; }
+@media (max-width: 980px) { .hero2 { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .ps-stats { grid-template-columns: 1fr 1fr 1fr; } .ps-stats b { font-size: 14px; } .ps p { font-size: 13px; } }

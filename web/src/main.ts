@@ -230,12 +230,28 @@ async function viewLanding(scrollTo?: string) {
     <div class="right"><a class="btn sm" href="#/app">Launch app</a>${walletPill()}</div>
   </div></header>
   <main>
-    <section class="wrap hero">
-      <span class="badge"><b>New</b><span>Keyless resolution for the $PREDICT pm-AMM</span></span>
-      <h1>${U.words("Prediction markets that")} <span class="hl">${U.words("settle themselves.", 210)}</span></h1>
-      <p class="lede">Today a token vote decides who won, and it can take days and get it wrong. When the answer already lives in a Solana account, <b>Oracleless reads it and pays out in about 20 seconds</b>. No oracle, no vote, no one who can overrule it.</p>
-      <div class="ctas"><button class="btn yel" id="heroConnect">${W.pubkey() ? "Open your dashboard" : "Connect wallet"}</button><a class="btn" href="#/markets">Browse markets</a></div>
-      <div class="shot-wrap"><div class="shot" id="shot">
+    <section class="wrap hero hero2">
+      <div class="h-left">
+        <span class="badge"><b>New</b><span>Keyless resolution for the $PREDICT pm-AMM</span></span>
+        <h1>${U.words("Prediction markets that")} <span class="hl">${U.words("settle themselves.", 210)}</span></h1>
+        <p class="lede">Oracleless markets read their answer straight from a Solana account when the deadline passes. No oracle, no vote, no one who can overrule it.</p>
+        <div class="ctas"><button class="btn yel" id="heroConnect">${W.pubkey() ? "Open your dashboard" : "Connect wallet"}</button><a class="btn" href="#/markets">Browse markets</a></div>
+      </div>
+      <div class="h-right">
+        <div class="ps prob">
+          <div class="ps-k"><i></i>The problem</div>
+          <h3>A token vote decides who won.</h3>
+          <p>On today's biggest prediction market, outcomes are proposed by a person and settled by token holders if anyone disputes. It takes 2 hours to 6 days, costs $750 bonds, and it has gone wrong: a $7M market at 9% YES resolved YES after one holder swung the vote.</p>
+          <div class="ps-stats"><div><b>2h–6 days</b><span>to pay out</span></div><div><b>$750</b><span>bond per side</span></div><div><b>60%</b><span>of voters also bet</span></div></div>
+        </div>
+        <div class="ps sol">
+          <div class="ps-k"><i></i>What Oracleless solves</div>
+          <h3>The chain decides, because the answer is already there.</h3>
+          <p>Vault deposits, token supply, treasury balances and market outcomes are numbers in Solana accounts. Oracleless reads them three times after the deadline and settles the pm-AMM market itself.</p>
+          <div class="ps-stats"><div><b>~20 s</b><span>to pay out</span></div><div><b>0.00002 SOL</b><span>to settle</span></div><div><b>0</b><span>people with a key</span></div></div>
+        </div>
+      </div>
+      <div class="shot-wrap" style="grid-column:1 / -1"><div class="shot" id="shot">
         <div class="inner">
           <div class="side"><div class="logo" style="color:#fff;font-size:15px;padding:4px 6px 12px">${U.LOGO}Oracleless</div>
             <div class="it on"><i></i>Dashboard</div><div class="it"><i></i>Markets</div><div class="it"><i></i>Create</div></div>
