@@ -1,8 +1,8 @@
 import "./style.css";
 import { Buffer } from "buffer";
 (window as any).Buffer = Buffer;
-import { Connection, PublicKey, TransactionInstruction, AccountInfo } from "@solana/web3.js";
-import { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction } from "@solana/spl-token";
+import { Connection, PublicKey, TransactionInstruction, AccountInfo, SystemProgram } from "@solana/web3.js";
+import { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, NATIVE_MINT, createSyncNativeInstruction, createCloseAccountInstruction } from "@solana/spl-token";
 import bs58 from "bs58";
 import * as O from "./lib/oracleless";
 import * as W from "./wallet";
@@ -13,7 +13,31 @@ const savedRpc = (() => { try { return localStorage.getItem("oracleless.rpc") ||
 const DEVNET_URL = savedRpc || import.meta.env.VITE_DEVNET_RPC || "https://api.devnet.solana.com";
 const DEVNET = new Connection(DEVNET_URL, "confirmed");
 const MAINNET = new Connection(import.meta.env.VITE_MAINNET_RPC || "https://solana-rpc.publicnode.com", "confirmed");
-const COLLATERAL = import.meta.env.VITE_COLLATERAL ? new PublicKey(import.meta.env.VITE_COLLATERAL) : O.DEVNET_MUSDC;
+// Collateral: SOL by default (wrapped SOL on the pm-AMM). A build can point at another SPL mint.
+const COLLATERAL = import.meta.env.VITE_COLLATERAL ? new PublicKey(import.meta.env.VITE_COLLATERAL) : NATIVE_MINT;
+const IS_SOL = COLLATERAL.equals(NATIVE_MINT);
+const CDEC = IS_SOL ? 9 : Number(import.meta.env.VITE_COLLATERAL_DECIMALS || 6);
+const CSYM = IS_SOL ? "SOL" : (import.meta.env.VITE_COLLATERAL_SYMBOL || "mUSDC");
+const CUNIT = 10 ** CDEC;
+const toUnits = (v: string | number) => BigInt(Math.round(Number(v) * CUNIT));
+/** Wrap just enough SOL into the wSOL account to cover `need` (no-op for other mints). */
+async function fundIxs(me: PublicKey, need: bigint): Promise<TransactionInstruction[]> {
+  if (!IS_SOL) return [];
+  const ata = getAssociatedTokenAddressSync(NATIVE_MINT, me);
+  const have = (await balances([ata]))[0];
+  const ixs: TransactionInstruction[] = [createAssociatedTokenAccountIdempotentInstruction(me, ata, me, NATIVE_MINT)];
+  if (need > have) ixs.push(SystemProgram.transfer({ fromPubkey: me, toPubkey: ata, lamports: need - have }), createSyncNativeInstruction(ata));
+  return ixs;
+}
+/** Unwrap all wSOL back to plain SOL (no-op for other mints). */
+const unwrapIxs = (me: PublicKey): TransactionInstruction[] => IS_SOL ? [createCloseAccountInstruction(getAssociatedTokenAddressSync(NATIVE_MINT, me), me, me)] : [];
+/** Spendable collateral: SOL balance (minus a fee reserve) plus any wSOL, or the token balance. */
+async function spendable(me: PublicKey): Promise<bigint> {
+  const tok = (await balances([getAssociatedTokenAddressSync(COLLATERAL, me)]))[0];
+  if (!IS_SOL) return tok;
+  const lam = BigInt(await DEVNET.getBalance(me));
+  return tok + (lam > 80_000_000n ? lam - 80_000_000n : 0n);
+}
 const SYSTEM = new PublicKey("11111111111111111111111111111111");
 const PM_MARKET_DISC = new Uint8Array([219, 190, 213, 55, 0, 227, 198, 154]);
 const $ = <T extends HTMLElement = HTMLElement>(s: string, r: ParentNode = document) => r.querySelector(s) as T;
@@ -124,7 +148,7 @@ function numHTML(s: string) {
   const i = s.indexOf(".");
   return i < 0 ? s : `${s.slice(0, i)}<small>${s.slice(i)}</small>`;
 }
-const usd = (v: number) => v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const usd = (v: number) => v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: v !== 0 && Math.abs(v) < 10 ? 4 : 2 });
 
 const ICON: Record<string, string> = {
   app: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>`,
@@ -195,7 +219,7 @@ function stateChip(q: O.QuestionState) {
 }
 function oddbar(p: number) {
   const y = Math.round(p * 100);
-  return `<div style="display:flex;align-items:center;gap:10px"><div class="oddbar"><i style="width:${y}%;background:var(--blue)"></i><i style="width:${100 - y}%;background:var(--red)"></i></div><b style="font-size:13px">${y}¢</b></div>`;
+  return `<div style="display:flex;align-items:center;gap:10px"><div class="oddbar"><i style="width:${y}%;background:var(--blue)"></i><i style="width:${100 - y}%;background:var(--red)"></i></div><b style="font-size:13px">${y}%</b></div>`;
 }
 function marketsTable(rows: Row[], empty: string) {
   if (!rows.length) return `<div class="empty">${empty}</div>`;
@@ -372,7 +396,7 @@ async function viewLanding(scrollTo?: string) {
 function renderTicker(rows: Row[]) {
   const t = $("#ticker"); if (!t) return;
   const items = rows.length
-    ? rows.map(({ q, m }) => { const y = Math.round((m ? O.yesPrice(m) : .5) * 100); return `<span>${esc(q.title.slice(0, 70))} <b class="y">YES ${y}¢</b> <b class="n">NO ${100 - y}¢</b> <b class="f">${stateLabel(q)}</b></span>`; })
+    ? rows.map(({ q, m }) => { const y = Math.round((m ? O.yesPrice(m) : .5) * 100); return `<span>${esc(q.title.slice(0, 70))} <b class="y">YES ${y}%</b> <b class="n">NO ${100 - y}%</b> <b class="f">${stateLabel(q)}</b></span>`; })
     : [`<span><b class="f">No oracle.</b> No vote. No dispute window.</span>`, `<span>Markets read the answer from <b class="f">account state</b></span>`, `<span>Trading on the <b class="y">$PREDICT pm-AMM</b></span>`];
   const html = items.join("");
   t.innerHTML = `<div class="track2">${html}${html}${html}${html}</div>`;
@@ -386,7 +410,7 @@ function shell(active: string, title: string, actions = "") {
   document.body.innerHTML = `<div class="app">
     <aside class="sidebar"><a class="logo" href="#/">${U.LOGO}Oracleless</a>
       ${nav.map(([k, l, h]) => `<a class="it${k === active ? " on" : ""}" href="${h === "#how-page" ? "#/how" : h}">${ICON[k]}${l}</a>`).join("")}
-      <div class="net-card"><b><i></i>Solana devnet</b>Trades settle on the $PREDICT pm-AMM in test mUSDC.
+      <div class="net-card"><b><i></i>Solana devnet</b>Markets trade in devnet SOL on the $PREDICT pm-AMM.
         <button id="rpcBtn" style="display:block;margin-top:10px;font-size:12px;font-weight:600;color:var(--yellow)">${savedRpc ? "Using your RPC · change" : "Use your own RPC"}</button></div>
     </aside>
     <div>
@@ -425,15 +449,16 @@ async function viewDashboard() {
   try { rows = await loadQuestions(); } catch (e) { main.innerHTML = `<div class="card"><p class="dim">Couldn't reach devnet: ${esc(errText(e))}</p></div>`; return; }
   const live = rows.filter(r => r.m);
   const atas: PublicKey[] = [getAssociatedTokenAddressSync(COLLATERAL, me)];
+  const walletSpend = Number(await spendable(me)) / CUNIT;
   live.forEach(({ m }) => atas.push(getAssociatedTokenAddressSync(m!.yesMint, me), getAssociatedTokenAddressSync(m!.noMint, me)));
   const mine = rows.filter(r => r.q.creator.equals(me));
   mine.forEach(({ q }) => atas.push(getAssociatedTokenAddressSync(COLLATERAL, O.resolverPda(q.address), true)));
   const bals = await balances(atas);
-  const usdcBal = Number(bals[0]) / 1e6;
+  const usdcBal = walletSpend;
   type Pos = { r: Row; side: "YES" | "NO"; shares: number; price: number; value: number; claimable: boolean; lost: boolean };
   const pos: Pos[] = [];
   live.forEach((r, i) => {
-    const y = Number(bals[1 + i * 2]) / 1e6, n = Number(bals[2 + i * 2]) / 1e6;
+    const y = Number(bals[1 + i * 2]) / CUNIT, n = Number(bals[2 + i * 2]) / CUNIT;
     const p = O.yesPrice(r.m!);
     const add = (side: "YES" | "NO", shares: number) => {
       if (shares <= 0) return;
@@ -444,7 +469,7 @@ async function viewDashboard() {
     add("YES", y); add("NO", n);
   });
   const feeOf = new Map<string, number>();
-  mine.forEach(({ q }, i) => feeOf.set(q.address.toBase58(), Number(bals[1 + live.length * 2 + i]) / 1e6));
+  mine.forEach(({ q }, i) => feeOf.set(q.address.toBase58(), Number(bals[1 + live.length * 2 + i]) / CUNIT));
   const posValue = pos.reduce((a, p) => a + p.value, 0);
   const claimable = pos.filter(p => p.claimable).reduce((a, p) => a + p.value, 0);
   const fees = [...feeOf.values()].reduce((a, b) => a + b, 0);
@@ -457,13 +482,13 @@ async function viewDashboard() {
   main.innerHTML = `
     <div class="grid g12">
       <div class="card c8 reveal">
-        <div class="card-h"><span>Total balance</span><span class="seg"><button class="on">mUSDC</button></span></div>
+        <div class="card-h"><span>Total balance</span><span class="seg"><button class="on">${CSYM}</button></span></div>
         <div class="num n-xl" style="margin-top:16px" id="tot">${numHTML(usd(total))}</div>
         <div class="dim" style="margin-top:8px;font-size:13px">${numHTML(usd(usdcBal))} in your wallet and ${numHTML(usd(posValue))} in ${pos.filter(p => !p.lost).length} position${pos.length === 1 ? "" : "s"}, valued at pm-AMM prices</div>
         <div style="display:flex;height:12px;border-radius:999px;overflow:hidden;margin-top:22px;background:var(--card-2)">
           <i style="width:${total ? (usdcBal / total) * 100 : 0}%;background:#fff"></i><i style="width:${total ? (yesExp / total) * 100 : 0}%;background:var(--blue)"></i><i style="width:${total ? (noExp / total) * 100 : 0}%;background:var(--red)"></i><i style="width:${total ? (claimable / total) * 100 : 0}%;background:var(--yellow)"></i></div>
         <div class="legend"><span><i style="background:#fff"></i>Wallet</span><span><i style="background:var(--blue)"></i>YES positions</span><span><i style="background:var(--red)"></i>NO positions</span><span><i style="background:var(--yellow)"></i>Ready to claim</span></div>
-        <div style="display:flex;gap:10px;margin-top:20px;flex-wrap:wrap"><a class="btn sm" href="#/markets">Find a market</a><button class="btn sm" id="faucet">Get test mUSDC</button></div>
+        <div style="display:flex;gap:10px;margin-top:20px;flex-wrap:wrap"><a class="btn sm" href="#/markets">Find a market</a><a class="btn sm" href="https://faucet.solana.com" target="_blank" rel="noopener">Get devnet SOL</a></div>
       </div>
       <div class="card c4 reveal" style="display:grid;gap:12px;align-content:start">
         <div class="card-h"><span>At a glance</span></div>
@@ -480,7 +505,7 @@ async function viewDashboard() {
         ${pos.length ? `<div class="tblwrap"><table class="tbl"><thead><tr><th>Market</th><th>Side</th><th>Shares</th><th>Price</th><th>Value</th><th></th></tr></thead><tbody>${pos.map(p => `
           <tr class="link" data-href="#/m/${p.r.q.address.toBase58()}"><td><div class="q">${esc(p.r.q.title)}</div><div class="sub">${stateLabel(p.r.q)}</div></td>
           <td><span class="chip ${p.side === "YES" ? "solid-y" : "solid-n"}">${p.side}</span></td><td>${p.shares.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td>
-          <td>${Math.round(p.price * 100)}¢</td><td><b>${numHTML(usd(p.value))}</b></td>
+          <td>${Math.round(p.price * 100)}%</td><td><b>${numHTML(usd(p.value))}</b></td>
           <td>${p.claimable ? `<span class="chip solid-f">Claim</span>` : p.lost ? `<span class="chip">Lost</span>` : `<span class="chip">Trade</span>`}</td></tr>`).join("")}</tbody></table></div>`
           : `<div class="empty">You don't hold any YES or NO yet. <a href="#/markets">Browse markets</a></div>`}
       </div>
@@ -503,11 +528,10 @@ async function viewDashboard() {
   main.querySelectorAll<HTMLButtonElement>(".sweep").forEach(b => b.onclick = async () => {
     const r = mine.find(x => x.q.address.toBase58() === b.dataset.q)!;
     try {
-      const sigs = await W.sendAll(DEVNET, [[createAssociatedTokenAccountIdempotentInstruction(me, getAssociatedTokenAddressSync(COLLATERAL, me), me, COLLATERAL), O.sweepFeesIx(r.q, COLLATERAL)]]);
+      const sigs = await W.sendAll(DEVNET, [[createAssociatedTokenAccountIdempotentInstruction(me, getAssociatedTokenAddressSync(COLLATERAL, me), me, COLLATERAL), O.sweepFeesIx(r.q, COLLATERAL), ...unwrapIxs(me)]]);
       toast(`Fees collected. ${txLink(sigs[0])}`); viewDashboard();
     } catch (e) { toast(errText(e), "err", 9000); }
   });
-  $("#faucet").onclick = () => faucet(() => viewDashboard());
 }
 
 async function faucet(after: () => void) {
@@ -571,7 +595,7 @@ async function viewNew() {
       <div class="grid" style="grid-template-columns:1.3fr 1fr 1fr">
         <label class="f">4. Deadline<input id="end" type="datetime-local" value="${localIso(defaultEnd)}"></label>
         <label class="f">Starting YES price<select id="seed"><option value="5000" selected>50%</option><option value="2500">25%</option><option value="7500">75%</option></select></label>
-        <label class="f">Liquidity (mUSDC)<input id="liq" type="number" min="10" value="100"></label>
+        <label class="f">Liquidity (${CSYM})<input id="liq" type="number" min="0.1" step="0.1" value="1"></label>
       </div>
       <label class="f">Question shown to traders <span class="h">Written from your choices. Edit it if you like.</span><input id="title" maxlength="160"></label>
     </div>
@@ -588,7 +612,7 @@ async function viewNew() {
         <div class="sentence" id="sent" style="margin-top:12px">Pick an account to build the question.</div>
         <div class="check" id="chk" style="margin-top:16px" hidden></div>
         <button class="btn yel" id="create" style="width:100%;margin-top:16px" disabled>Create market</button>
-        <p class="dim" style="font-size:12px;margin-top:10px">About 0.06 devnet SOL in rent, mostly returned at settlement, plus your liquidity. One wallet prompt.</p>
+        <p class="dim" style="font-size:12px;margin-top:10px">About 0.06 SOL in rent, mostly returned at settlement, plus your liquidity. One wallet prompt.</p>
       </div>
     </div>
   </div>`;
@@ -675,17 +699,16 @@ async function viewNew() {
       const threshold = parseUnits(($("#thr") as HTMLInputElement).value || "0", units.decimals);
       const endTs = Math.floor(new Date(($("#end") as HTMLInputElement).value).getTime() / 1000);
       if (endTs < Date.now() / 1000 + 330) throw new Error("Set the deadline at least 6 minutes from now.");
-      const liq = BigInt(Math.round(Number(($("#liq") as HTMLInputElement).value) * 1e6));
-      if (liq < 10_000_000n) throw new Error("Add at least 10 mUSDC of liquidity.");
-      const bal = await DEVNET.getTokenAccountBalance(getAssociatedTokenAddressSync(COLLATERAL, me)).catch(() => null);
-      if (!bal || BigInt(bal.value.amount) < liq) throw new Error(`You need ${Number(liq) / 1e6} mUSDC. Use “Get test mUSDC” on your dashboard.`);
+      const liq = toUnits(($("#liq") as HTMLInputElement).value);
+      if (Number(liq) < 0.1 * CUNIT) throw new Error(`Add at least 0.1 ${CSYM} of liquidity.`);
+      if ((await spendable(me)) < liq) throw new Error(IS_SOL ? `You need about ${(Number(liq) / CUNIT + 0.1).toFixed(2)} devnet SOL. Get some at faucet.solana.com.` : `You need ${Number(liq) / CUNIT} ${CSYM}.`);
       const marketId = O.randomMarketId();
       const title = ($("#title") as HTMLInputElement).value.trim() || "Oracleless market";
       let name = title; while (Buffer.byteLength(name) > 64) name = name.slice(0, -4) + "...";
       btn.disabled = true; btn.textContent = "Waiting for your wallet…";
       const create = O.createQuestionIxs({ ...s, threshold, creator: me, marketId, endTs, name, title: title.slice(0, 160),
         initialPriceBps: Number(($("#seed") as HTMLSelectElement).value), gapSlots: 20, resolverFunding: 60_000_000n, collateralMint: COLLATERAL });
-      const deposit = O.depositIxs(me, O.marketPda(marketId), COLLATERAL, liq);
+      const deposit = [...await fundIxs(me, liq), ...O.depositIxs(me, O.marketPda(marketId), COLLATERAL, liq)];
       const sigs = await W.sendAll(DEVNET, [create, deposit]);
       toast(`Market created. ${txLink(sigs[0])}`);
       location.hash = `#/m/${O.questionPda(marketId).toBase58()}`;
@@ -713,7 +736,7 @@ async function viewMarket(addr: string) {
     const p = m ? O.yesPrice(m) : 0.5;
     const me = W.pubkey();
     let yesBal = 0n, noBal = 0n, usdc = 0n;
-    if (me && m) [yesBal, noBal, usdc] = await balances([getAssociatedTokenAddressSync(m.yesMint, me), getAssociatedTokenAddressSync(m.noMint, me), getAssociatedTokenAddressSync(COLLATERAL, me)]);
+    if (me && m) { [yesBal, noBal] = await balances([getAssociatedTokenAddressSync(m.yesMint, me), getAssociatedTokenAddressSync(m.noMint, me)]); usdc = await spendable(me); }
     const now = Date.now() / 1000;
     const afterDeadline = now >= q.endTs;
     const slot = afterDeadline && q.obsCount > 0 && q.obsCount < 3 ? await DEVNET.getSlot() : 0;
@@ -725,11 +748,11 @@ async function viewMarket(addr: string) {
     const width = [0, 1, 2, 4, 8, 8][q.kind];
     const yesNow = liveV !== null && O.evalCmp(q.comparator, liveV, q.threshold);
     const focused = (document.activeElement as HTMLInputElement | null)?.id;
-    const amtVal = ($("#amt") as HTMLInputElement | null)?.value ?? "10";
+    const amtVal = ($("#amt") as HTMLInputElement | null)?.value ?? "0.1";
     const y = Math.round(p * 100);
 
     const action = q.settled
-      ? (me && m && (q.outcome === 1 ? yesBal : noBal) > 0n ? `<button class="btn ${q.outcome === 1 ? "yes" : "no"}" id="claim">Claim ${fmt(q.outcome === 1 ? yesBal : noBal, 6)} mUSDC</button>` : `<span class="dim">Winners redeem 1 mUSDC per winning token.</span>`)
+      ? (me && m && (q.outcome === 1 ? yesBal : noBal) > 0n ? `<button class="btn ${q.outcome === 1 ? "yes" : "no"}" id="claim">Claim ${fmt(q.outcome === 1 ? yesBal : noBal, CDEC, 4)} ${CSYM}</button>` : `<span class="dim">Winners redeem 1 ${CSYM} per winning token.</span>`)
       : !afterDeadline ? `<span class="dim">Readings open at the deadline.</span>`
       : q.obsCount < 3 ? `<button class="btn yel" id="observe" ${nextIn > 0 ? "disabled" : ""}>${nextIn > 0 ? `Next reading in about ${nextIn} slots` : `Record reading ${q.obsCount + 1} of 3`}</button><span class="dim" style="font-size:13px">Anyone can do this for one transaction fee.</span>`
       : `<button class="btn solid" id="settle">Settle market</button><span class="dim" style="font-size:13px">Takes the median and resolves the pm-AMM market.</span>`;
@@ -753,17 +776,17 @@ async function viewMarket(addr: string) {
         ${q.settled ? `<div class="verdict ${q.outcome === 1 ? "y" : "n"}">Settled ${q.outcome === 1 ? "YES" : "NO"} at a median of ${fmt(q.finalValue, units.decimals)}</div>` : ""}
         <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:16px">${action}</div></div>
 
-      <div class="card c4"><div class="card-h"><span>Price on the pm-AMM</span><span><b style="color:var(--blue)">YES ${y}¢</b>&nbsp;&nbsp;<b style="color:var(--red)">NO ${100 - y}¢</b></span></div>
+      <div class="card c4"><div class="card-h"><span>Price on the pm-AMM</span><span><b style="color:var(--blue)">YES ${y}%</b>&nbsp;&nbsp;<b style="color:var(--red)">NO ${100 - y}%</b></span></div>
         ${U.ring(p)}
         ${!q.settled && !afterDeadline ? `<div style="display:grid;gap:10px;margin-top:18px">
-          <label class="f">Amount <span class="h">mUSDC</span><input id="amt" type="number" min="1" value="${esc(amtVal)}"></label>
+          <label class="f">Amount <span class="h">${CSYM}</span><input id="amt" type="number" min="0.01" step="0.05" value="${esc(amtVal)}"></label>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><button class="btn yes" id="buyY">Buy YES</button><button class="btn no" id="buyN">Buy NO</button></div>
-          <p class="dim" style="font-size:12px">2% fee: half to the market creator, half to the $PREDICT DAO.</p></div>` : `<p class="dim" style="margin-top:16px;font-size:14px">Trading closed at the deadline.</p>`}
+          <p class="dim" style="font-size:12px">A 2% fee: half to the market creator, half to the $PREDICT DAO. Prices are the chance of YES and NO; a winning token pays 1 ${CSYM}.</p></div>` : `<p class="dim" style="margin-top:16px;font-size:14px">Trading closed at the deadline.</p>`}
         ${me ? `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:16px">
-            <div style="background:var(--card-2);border-radius:12px;padding:10px"><div class="faint" style="font-size:11px">YES</div><b>${fmt(yesBal, 6)}</b></div>
-            <div style="background:var(--card-2);border-radius:12px;padding:10px"><div class="faint" style="font-size:11px">NO</div><b>${fmt(noBal, 6)}</b></div>
-            <div style="background:var(--card-2);border-radius:12px;padding:10px"><div class="faint" style="font-size:11px">mUSDC</div><b>${fmt(usdc, 6)}</b></div></div>
-          <button class="btn sm" id="faucet" style="margin-top:12px;width:100%">Get test mUSDC</button>`
+            <div style="background:var(--card-2);border-radius:12px;padding:10px"><div class="faint" style="font-size:11px">YES</div><b>${fmt(yesBal, CDEC, 4)}</b></div>
+            <div style="background:var(--card-2);border-radius:12px;padding:10px"><div class="faint" style="font-size:11px">NO</div><b>${fmt(noBal, CDEC, 4)}</b></div>
+            <div style="background:var(--card-2);border-radius:12px;padding:10px"><div class="faint" style="font-size:11px">${CSYM}</div><b>${fmt(usdc, CDEC, 3)}</b></div></div>
+          <a class="btn sm" href="https://faucet.solana.com" target="_blank" rel="noopener" style="margin-top:12px;width:100%">Get devnet SOL</a>`
         : `<button class="btn yel" style="margin-top:16px;width:100%" id="conn">Connect wallet to trade</button>`}
       </div>
     </div>`;
@@ -782,9 +805,9 @@ async function viewMarket(addr: string) {
     $("#conn")?.addEventListener("click", () => W.connect().catch(e => toast(errText(e), "err")));
     const buy = (dir: O.SwapDir) => async () => {
       const me2 = W.pubkey() ?? await W.connect();
-      const amt = BigInt(Math.round(Number(($("#amt") as HTMLInputElement).value) * 1e6));
+      const amt = toUnits(($("#amt") as HTMLInputElement).value);
       if (amt <= 0n) return toast("Enter an amount above zero.", "err");
-      await run(dir === O.SwapDir.UsdcToYes ? "Bought YES" : "Bought NO", [O.swapIxs(me2, q.pmMarket, m!, dir, amt, 0n)]);
+      await run(dir === O.SwapDir.UsdcToYes ? "Bought YES" : "Bought NO", [[...await fundIxs(me2, amt), ...O.swapIxs(me2, q.pmMarket, m!, dir, amt, 0n)]]);
     };
     $("#buyY")?.addEventListener("click", buy(O.SwapDir.UsdcToYes));
     $("#buyN")?.addEventListener("click", buy(O.SwapDir.UsdcToNo));
@@ -793,9 +816,8 @@ async function viewMarket(addr: string) {
     $("#claim")?.addEventListener("click", () => {
       const me2 = W.pubkey()!;
       run("Winnings claimed", [[createAssociatedTokenAccountIdempotentInstruction(me2, getAssociatedTokenAddressSync(COLLATERAL, me2), me2, COLLATERAL),
-        O.claimWinningsIx(me2, q.pmMarket, m!, q.outcome === 1 ? yesBal : noBal)]]);
+        O.claimWinningsIx(me2, q.pmMarket, m!, q.outcome === 1 ? yesBal : noBal), ...unwrapIxs(me2)]]);
     });
-    $("#faucet")?.addEventListener("click", () => faucet(() => draw()));
   };
   try { await draw(); } catch (e) { main.innerHTML = `<div class="card"><p class="empty">Couldn't load this market: ${esc(errText(e))}</p></div>`; }
   pollTimer = setInterval(() => { if (location.hash.startsWith("#/m/") && !document.querySelector("input:focus")) draw().catch(() => {}); }, 15000);
