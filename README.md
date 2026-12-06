@@ -30,8 +30,6 @@ Everything is an account with a known layout, and one instruction can read any o
 
 ## Deployments
 
-Live app: **https://oracleless.vercel.app**
-
 | | Devnet |
 |---|---|
 | Oracleless program | `AveX9HGToPJz7RN6CwviKK8VMgSYu1mq5bCNrNXgwNjB` |
@@ -52,8 +50,8 @@ web/tests/deploy.ts              Tests the wallet deploy path on a local validat
 ## Build and test
 
 ```bash
-# program (Agave 3.1 toolchain)
-cargo-build-sbf
+# program: SBPF v3 is required on devnet and mainnet (SIMD-0500), so use Agave 4.4+ tools
+cargo-build-sbf --arch v3
 cargo test
 
 # local validator with both programs, then the end-to-end test
