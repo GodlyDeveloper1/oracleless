@@ -7,6 +7,7 @@ const reduce = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
  * dots whose height follows the byte's value; the watched field is yellow.
  */
 export function skyline(canvas: HTMLCanvasElement, data: Uint8Array, field: { offset: number; width: number } | null, opts: { max?: number; rows?: number; delay?: number } = {}) {
+  if (!canvas || !canvas.isConnected) return () => {};
   const n = Math.max(1, Math.min(data.length, opts.max ?? 165));
   const rows = opts.rows ?? 22;
   const dpr = Math.min(2, window.devicePixelRatio || 1);

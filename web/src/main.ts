@@ -111,42 +111,48 @@ function renderBytes(el: HTMLElement, data: Uint8Array, field: { offset: number;
   if (opts.pick) el.querySelectorAll<HTMLElement>(".byte").forEach(b => b.addEventListener("click", () => opts.pick!(Number(b.dataset.i))));
 }
 
+
 let stops: Array<() => void> = [];
 const stopAll = () => { stops.forEach(f => f()); stops = []; };
-let tickerCache = "";
+let pollTimer: any;
 
-function renderBar() {
-  const pk = W.pubkey();
-  const route = location.hash.split("/")[1] || "";
-  $("#bar").innerHTML = `<div class="in">
-    <a class="logo" href="#/">${U.LOGO}Oracleless</a>
-    <nav>
-      <a href="#/" class="${route === "" ? "on" : ""}">Markets</a>
-      <a href="#/new" class="${route === "new" ? "on" : ""}">Create a market</a>
-      <a href="#/how" class="${route === "how" ? "on" : ""}">How it settles</a>
-    </nav>
-    <span class="net"><i></i>Solana devnet</span>
-    <button class="btn ${pk ? "" : "solid"}" id="wbtn">${pk ? O.short(pk) : "Connect wallet"}</button></div>`;
-  $("#wbtn").onclick = async () => {
-    try { if (W.pubkey()) await W.disconnect(); else await W.connect(); } catch (e) { toast(errText(e), "err"); }
-  };
+/** "1,234.56" → 1,234<small>.56</small> */
+function numHTML(s: string) {
+  const i = s.indexOf(".");
+  return i < 0 ? s : `${s.slice(0, i)}<small>${s.slice(i)}</small>`;
 }
-W.onChange(() => { renderBar(); route(); });
+const usd = (v: number) => v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-function renderTicker(rows: { q: O.QuestionState; m: O.PmMarket | null }[]) {
-  const items = rows.length
-    ? rows.map(({ q, m }) => { const y = Math.round((m ? O.yesPrice(m) : .5) * 100); return `<span>${esc(q.title.slice(0, 70))} <b class="y">YES ${y}¢</b> <b class="n">NO ${100 - y}¢</b> <b class="f">${stateLabel(q)}</b></span>`; })
-    : [`<span><b class="f">No oracle.</b> No vote. No dispute window.</span>`, `<span>Markets read the answer from <b class="f">account state</b></span>`, `<span>Trading on the <b class="y">$PREDICT pm-AMM</b></span>`];
-  const html = items.join("");
-  if (html === tickerCache) return;
-  tickerCache = html;
-  $("#ticker").innerHTML = `<div class="track">${html}${html}${html}${html}</div>`;
+const ICON: Record<string, string> = {
+  app: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>`,
+  markets: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 20h18M6 16V9M11 16V5M16 16v-6M21 16v-3"/></svg>`,
+  new: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>`,
+  how: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>`,
+  home: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 11l8-7 8 7v9H4z"/></svg>`,
+};
+
+function walletPill() {
+  const pk = W.pubkey();
+  return pk
+    ? `<button class="wallet-pill" id="wbtn" title="Disconnect">${O.short(pk)}<i></i></button>`
+    : `<button class="btn yel" id="wbtn">Connect wallet</button>`;
+}
+function bindWallet() {
+  const b = $("#wbtn");
+  if (!b) return;
+  b.onclick = async () => {
+    try {
+      if (W.pubkey()) { await W.disconnect(); location.hash = "#/"; }
+      else { await W.connect(); if (!location.hash.match(/^#\/(app|markets|new|m\/)/)) location.hash = "#/app"; else route(); }
+    } catch (e) { toast(errText(e), "err"); }
+  };
 }
 
 // ---------------------------------------------------------------------------
 // Data
 // ---------------------------------------------------------------------------
-async function loadQuestions(): Promise<{ q: O.QuestionState; m: O.PmMarket | null }[]> {
+type Row = { q: O.QuestionState; m: O.PmMarket | null };
+async function loadQuestions(): Promise<Row[]> {
   const accs = await DEVNET.getProgramAccounts(O.ORACLELESS_ID, {
     filters: [{ dataSize: O.QUESTION_SIZE }, { memcmp: { offset: 0, bytes: bs58.encode(O.QUESTION_DISCRIMINATOR) } }],
   });
@@ -155,29 +161,53 @@ async function loadQuestions(): Promise<{ q: O.QuestionState; m: O.PmMarket | nu
   return qs.map((q, i) => ({ q, m: ms[i] ? O.decodePmMarket(ms[i]!.data as Buffer) : null }))
     .sort((a, b) => Number(a.q.settled) - Number(b.q.settled) || a.q.endTs - b.q.endTs);
 }
+async function balances(accts: PublicKey[]): Promise<bigint[]> {
+  const out: bigint[] = [];
+  for (let i = 0; i < accts.length; i += 100) {
+    const infos = await DEVNET.getMultipleAccountsInfo(accts.slice(i, i + 100));
+    infos.forEach(b => out.push(b && b.data.length >= 72 ? (b.data as Buffer).readBigUInt64LE(64) : 0n));
+  }
+  return out;
+}
 
 function sentence(q: { comparator: O.Cmp; threshold: bigint }, noun: string, target: string, decimals: number, unit: string, endTs: number) {
   const d = new Date(endTs * 1000);
   return `Will the ${noun} of ${target} be ${O.CMP_WORDS[q.comparator]} ${fmt(q.threshold, decimals, decimals)} ${unit} on ${d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" })}?`.replace(/\s+\?/, "?");
 }
-
 function timeLeft(endTs: number) {
   const s = endTs - Math.floor(Date.now() / 1000);
   if (s <= 0) return "Deadline passed";
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
   return d ? `${d}d ${h}h left` : h ? `${h}h ${m}m left` : `${m}m ${s % 60}s left`;
 }
-
 function stateLabel(q: O.QuestionState) {
   if (q.settled) return q.outcome === 1 ? "Settled YES" : "Settled NO";
   if (Date.now() / 1000 < q.endTs) return timeLeft(q.endTs);
   return q.obsCount < 3 ? `Reading ${q.obsCount}/3` : "Ready to settle";
 }
+function stateChip(q: O.QuestionState) {
+  if (q.settled) return `<span class="chip ${q.outcome === 1 ? "solid-y" : "solid-n"}">${stateLabel(q)}</span>`;
+  if (Date.now() / 1000 >= q.endTs) return `<span class="chip solid-f">${stateLabel(q)}</span>`;
+  return `<span class="chip"><i style="color:var(--yellow)"></i>${stateLabel(q)}</span>`;
+}
+function oddbar(p: number) {
+  const y = Math.round(p * 100);
+  return `<div style="display:flex;align-items:center;gap:10px"><div class="oddbar"><i style="width:${y}%;background:var(--blue)"></i><i style="width:${100 - y}%;background:var(--red)"></i></div><b style="font-size:13px">${y}¢</b></div>`;
+}
+function marketsTable(rows: Row[], empty: string) {
+  if (!rows.length) return `<div class="empty">${empty}</div>`;
+  return `<div class="tblwrap"><table class="tbl"><thead><tr><th>Market</th><th>YES price</th><th>Reads</th><th>Status</th></tr></thead><tbody>${rows.map(({ q, m }) => `
+    <tr class="link" data-href="#/m/${q.address.toBase58()}"><td><div class="q">${esc(q.title)}</div><div class="sub">Opened at ${q.openingValue.toLocaleString("en-US")}, threshold ${O.CMP_SYMBOL[q.comparator]} ${q.threshold.toLocaleString("en-US")}</div></td>
+    <td>${oddbar(m ? O.yesPrice(m) : .5)}</td><td><span class="chip">${O.short(q.target)}</span></td><td>${stateChip(q)}</td></tr>`).join("")}</tbody></table></div>`;
+}
+function bindRows(root: ParentNode = document) {
+  root.querySelectorAll<HTMLElement>("tr.link").forEach(r => r.addEventListener("click", () => { location.hash = r.dataset.href!; }));
+}
 
 // ---------------------------------------------------------------------------
-// Home
+// Landing
 // ---------------------------------------------------------------------------
-async function viewHome() {
+async function viewLanding(scrollTo?: string) {
   const SRC = {
     polyDocs: "https://docs.polymarket.com/developers/resolution/UMA",
     ukraine: "https://www.theblock.co/post/348171/polymarket-says-governance-attack-by-uma-whale-to-hijack-a-bets-resolution-is-unprecedented",
@@ -185,241 +215,361 @@ async function viewHome() {
     wsj: "https://financemagnates.com/fintech/polymarkets-arbitration-model-faces-conflict-of-interest-questions",
   };
   const USES = [
-    { tpl: "balance", who: "DAOs and treasuries", q: "Will the treasury still hold 2M USDC on 1 March?", how: "Reads the treasury's token account balance" },
+    { tpl: "balance", who: "DAOs and treasuries", q: "Will the treasury still hold 2M USDC on 1 March?", how: "Reads the treasury's token account" },
     { tpl: "balance", who: "DeFi protocols", q: "Will the vault pass $50M deposited by the end of Q1?", how: "Reads the vault's token account" },
     { tpl: "supply", who: "Token launches", q: "Will the burn take supply under 900M by launch day?", how: "Reads the mint's total supply" },
-    { tpl: "sol", who: "Anyone watching a wallet", q: "Will this wallet hold more than 10,000 SOL on Friday?", how: "Reads the account's lamports" },
+    { tpl: "sol", who: "Wallet watchers", q: "Will this wallet hold more than 10,000 SOL on Friday?", how: "Reads the account's lamports" },
     { tpl: "pm", who: "Traders", q: "Will that other market resolve YES?", how: "Reads another pm-AMM market's outcome" },
     { tpl: "custom", who: "Builders", q: "Any number stored in any account", how: "Pick the bytes yourself" },
   ];
-
-  app.innerHTML = `<div class="frame">
-    <div class="bento">
-      <div class="tile span7 hero-tile">
-        <h1 class="h-sell">${U.words("Nobody should vote on who won.")}</h1>
-        <p class="lede">On today's prediction markets a proposer, a dispute and finally a token vote decide the outcome. It is slow, it costs bonds, and it has gone wrong. <b>When the answer already lives on Solana, Oracleless lets the chain settle it</b>: in under a minute, for a fraction of a cent, with no oracle, no vote and no way to overrule it.</p>
-        <div class="ctas"><a class="btn yel" href="#/new">Create a market</a><a class="btn" href="#markets">Trade open markets</a></div>
-      </div>
-      <div class="tile span5 noright" id="race">
-        <div class="k"><span>From deadline to payout</span><b>Same question, two systems</b></div>
-        <div class="race">
-          <div class="lane">
-            <div class="lane-h"><span>Oracle vote (Polymarket + UMA)</span><b id="tClock">Proposed</b></div>
-            <div class="track"><i class="slow"></i>
-              <span class="seg" style="left:0">Proposal</span><span class="seg" style="left:22%">2h challenge</span><span class="seg" style="left:48%">Dispute</span><span class="seg" style="left:72%">Token vote</span></div>
-            <div class="lane-f dim">About 2 hours if nobody disputes. <a href="${SRC.polyDocs}" target="_blank" rel="noopener">4–6 days</a> if someone does. Bonds of $750 a side.</div>
-          </div>
-          <div class="lane" style="position:relative">
-            <div class="lane-h"><span>Oracleless</span><b id="oClock">0s</b></div>
-            <div class="track"><i class="fast"></i><span class="seg" style="left:0">3 readings</span><span class="seg" style="left:62%">Settle</span></div>
-            <div class="lane-f dim">Three readings 20 slots apart, then settle. About 20 seconds and four transaction fees, roughly 0.00002 SOL.</div>
-            <div class="stamp" id="stamp">Paid out</div>
+  document.body.innerHTML = `
+  <div class="ticker" id="ticker" aria-hidden="true"></div>
+  <header class="lnav"><div class="in">
+    <a class="logo" href="#/">${U.LOGO}Oracleless</a>
+    <nav><a href="#problem">The problem</a><a href="#how">How it works</a><a href="#uses">What you can ask</a><a href="#/markets">Markets</a></nav>
+    <div class="right"><a class="btn sm" href="#/app">Launch app</a>${walletPill()}</div>
+  </div></header>
+  <main>
+    <section class="wrap hero">
+      <span class="badge"><b>New</b><span>Keyless resolution for the $PREDICT pm-AMM</span></span>
+      <h1>${U.words("Prediction markets that")} <span class="hl">${U.words("settle themselves.", 210)}</span></h1>
+      <p class="lede">Today a token vote decides who won, and it can take days and get it wrong. When the answer already lives in a Solana account, <b>Oracleless reads it and pays out in about 20 seconds</b>. No oracle, no vote, no one who can overrule it.</p>
+      <div class="ctas"><button class="btn yel" id="heroConnect">${W.pubkey() ? "Open your dashboard" : "Connect wallet"}</button><a class="btn" href="#/markets">Browse markets</a></div>
+      <div class="shot-wrap"><div class="shot" id="shot">
+        <div class="inner">
+          <div class="side"><div class="logo" style="color:#fff;font-size:15px;padding:4px 6px 12px">${U.LOGO}Oracleless</div>
+            <div class="it on"><i></i>Dashboard</div><div class="it"><i></i>Markets</div><div class="it"><i></i>Create</div></div>
+          <div class="grid g12">
+            <div class="card c8" style="background:var(--card-2)"><div class="card-h"><span>JitoSOL supply, read live from mainnet</span><span class="chip f">Bytes 36–43</span></div>
+              <div class="num n-xl" style="margin-top:14px" id="hval">…</div>
+              <canvas class="skyline" id="sky" style="height:120px;margin-top:16px"></canvas></div>
+            <div class="card c4" style="background:var(--card-2)"><div class="card-h"><span>Example market</span></div>
+              <div style="font-weight:600;margin-top:10px;font-size:14px">Will JitoSOL supply be above 14M on 31 Dec?</div>
+              ${U.ring(0.64)}</div>
           </div>
         </div>
-        <div class="vs">
-          <div></div><div class="dim">Oracle vote</div><div>Oracleless</div>
-          <div class="dim">Who decides</div><div>Token holders</div><div>The account itself</div>
-          <div class="dim">Can it be overruled</div><div>Yes, by a vote</div><div>No</div>
-          <div class="dim">Cost to settle</div><div>$750 bonds</div><div>~0.00002 SOL</div>
-        </div>
+      </div></div>
+    </section>
+
+    <section class="wrap sec" id="problem">
+      <div class="sec-h reveal"><span class="kick">The problem</span><h2>Nobody should vote on who won.</h2><p>On the biggest prediction market, a proposer posts an answer, anyone can dispute it, and a dispute ends in a token-holder vote.</p></div>
+      <div class="grid g12">
+        <div class="card c7 reveal"><div class="card-h"><span>From deadline to payout</span><b>Same question, two systems</b></div>
+          <div class="race" id="race">
+            <div><div class="lane-h"><span>Oracle vote (Polymarket + UMA)</span><b id="tClock">Proposed</b></div>
+              <div class="track"><i class="slow"></i><span class="seg" style="left:0">Proposal</span><span class="seg" style="left:22%">2h challenge</span><span class="seg" style="left:48%">Dispute</span><span class="seg" style="left:72%">Token vote</span></div>
+              <div class="lane-f">About 2 hours if nobody disputes, <a href="${SRC.polyDocs}" target="_blank" rel="noopener">4–6 days</a> if someone does.</div></div>
+            <div><div class="lane-h"><span>Oracleless</span><b id="oClock" style="color:var(--yellow)">0s</b></div>
+              <div class="track"><i class="fast"></i><span class="seg" style="left:0">3 readings</span><span class="seg" style="left:62%">Settle and pay out</span></div>
+              <div class="lane-f">Three readings 20 slots apart, then settle. Four transaction fees, about 0.00002 SOL.</div></div>
+          </div></div>
+        <div class="card c5 reveal"><div class="card-h"><span>Side by side</span></div>
+          <div class="vs" style="margin-top:8px">
+            <div></div><div>Oracle vote</div><div>Oracleless</div>
+            <div>Who decides</div><div class="r">Token holders</div><div class="g">The account itself</div>
+            <div>Can it be overruled</div><div class="r">Yes, by a vote</div><div class="g">No</div>
+            <div>Cost to settle</div><div class="r">$750 bonds</div><div class="g">~0.00002 SOL</div>
+            <div>Time to payout</div><div class="r">2h to 6 days</div><div class="g">~20 seconds</div>
+          </div></div>
+        <a class="card c4 case reveal" href="${SRC.ukraine}" target="_blank" rel="noopener"><div class="big">$7M</div><h3>Ukraine mineral deal, March 2025</h3><p>A market at 9% YES resolved YES after a large UMA holder swung the vote. No refunds were issued.</p><span class="src">The Block</span></a>
+        <a class="card c4 case reveal" href="${SRC.strategy}" target="_blank" rel="noopener"><div class="big">32 BTC</div><h3>Did Strategy sell Bitcoin?</h3><p>Token holders voted NO after two dispute rounds, though Strategy later disclosed selling 32 BTC inside the window.</p><span class="src">Cointelegraph</span></a>
+        <a class="card c4 case reveal" href="${SRC.wsj}" target="_blank" rel="noopener"><div class="big">60%</div><h3>Voters are also bettors</h3><p>At least 60% of active UMA voters are linked to Polymarket accounts, a Wall Street Journal analysis found.</p><span class="src">Finance Magnates, citing the WSJ</span></a>
       </div>
-    </div>
+    </section>
 
-    <div class="bento">
-      <div class="tile span12" style="padding-top:28px;padding-bottom:10px"><div class="k"><span>It has already gone wrong</span><span>Reported cases on Polymarket</span></div></div>
-      <a class="tile span4 case reveal" href="${SRC.ukraine}" target="_blank" rel="noopener">
-        <div class="case-n">$7M</div><h3>Ukraine mineral deal, March 2025</h3>
-        <p>A market at 9% YES resolved YES after a large UMA holder swung the vote. Polymarket called it unprecedented and issued no refunds.</p><span class="src">The Block</span></a>
-      <a class="tile span4 case reveal" href="${SRC.strategy}" target="_blank" rel="noopener" style="transition-delay:.08s">
-        <div class="case-n">2 rounds</div><h3>Did Strategy sell Bitcoin?</h3>
-        <p>Token holders voted NO after two dispute rounds, even though Strategy later disclosed it sold 32 BTC inside the window.</p><span class="src">Cointelegraph</span></a>
-      <a class="tile span4 case noright reveal" href="${SRC.wsj}" target="_blank" rel="noopener" style="transition-delay:.16s">
-        <div class="case-n">60%</div><h3>Voters are also bettors</h3>
-        <p>A Wall Street Journal analysis found at least 60% of active UMA voters are linked to Polymarket accounts.</p><span class="src">Finance Magnates, citing the WSJ</span></a>
-    </div>
-
-    <div class="bento">
-      <div class="tile span4 sec-tile">
-        <h2 style="font-size:clamp(30px,3.6vw,48px)">Many questions are already answered on chain.</h2>
-        <p class="dim" style="margin-top:16px">Vault deposits, token supply, a treasury's balance and how a market resolved are all numbers stored in Solana accounts. Nobody needs to report them. They just need to be read at the right time.</p>
+    <section class="wrap sec" id="how">
+      <div class="sec-h reveal"><span class="kick">How it works</span><h2>The answer is already on chain.</h2><p>Vault deposits, token supply and treasury balances are numbers in Solana accounts. Nobody needs to report them. They only need to be read at the right time.</p></div>
+      <div class="grid g12">
+        <div class="card c4 step reveal"><div class="n">1</div><h3>Point at the answer</h3><p>Name the account, the program that must own it and the bytes that hold the number. The program reads it at creation, so a market can't point at something it can't read.</p></div>
+        <div class="card c4 step reveal"><div class="n">2</div><h3>Trade on the pm-AMM</h3><p>YES and NO trade on the $PREDICT pm-AMM. Its resolution authority is an Oracleless program address, so no person holds the key.</p></div>
+        <div class="card c4 step reveal"><div class="n">3</div><h3>Anyone settles it</h3><p>After the deadline anyone records three readings at least 20 slots apart. The median decides, so a value held for one slot can't win.</p></div>
       </div>
-      <div class="tile span8 noright cross">
-        <div class="k"><span><b>JitoSOL mint</b>, read live from mainnet. One column of dots per byte.</span><span id="heroMeta">Reading account…</span></div>
-        <canvas class="skyline" id="sky" style="margin-top:16px;height:clamp(150px,18vw,220px)"></canvas>
-        <div class="legend"><span><i style="background:#ffd400"></i>Bytes 36–43 hold the total supply: <b id="hval" style="color:#fff">…</b></span><span>A market on this number settles itself.</span></div>
+    </section>
+
+    <section class="wrap sec" id="uses">
+      <div class="sec-h reveal"><span class="kick">What you can ask</span><h2>If it's in an account, it's a market.</h2><p>Pick one to open the builder with that template ready.</p></div>
+      <div class="grid g12">${USES.map(u => `
+        <a class="card c4 use reveal" href="#/new/${u.tpl}"><div class="card-h"><span>${u.who}</span></div><h3>${u.q}</h3><p>${u.how}</p><span class="go">Create this market</span></a>`).join("")}
       </div>
-    </div>
-
-    <div class="bento steps">
-      <div class="tile span4 reveal"><div class="n">1</div><h3>Point at the answer</h3><p>Name the account, the program that must own it and the bytes that hold the number. The program reads it once at creation, so a market can never point at something it can't read.</p></div>
-      <div class="tile span4 reveal" style="transition-delay:.08s"><div class="n">2</div><h3>Trade on the pm-AMM</h3><p>YES and NO trade on the $PREDICT pm-AMM. Its resolution authority is an Oracleless program address, so no person holds the key.</p></div>
-      <div class="tile span4 noright reveal" style="transition-delay:.16s"><div class="n">3</div><h3>Anyone settles it</h3><p>After the deadline anyone records three readings at least 20 slots apart. The median decides, so a value held for one slot can't win the market.</p></div>
-    </div>
-
-    <div class="sec-head reveal"><h2>What you can ask</h2><p class="lede" style="margin-top:14px">Pick one to open the market builder with that template ready.</p></div>
-    <div class="bento uses">${USES.map((u, i) => `
-      <a class="tile span4 use reveal${(i + 1) % 3 === 0 ? " noright" : ""}" href="#/new/${u.tpl}" style="transition-delay:${(i % 3) * 0.06}s">
-        <div class="k"><span>${u.who}</span></div><h3>${u.q}</h3><p class="dim">${u.how}</p><span class="go">Create this market</span></a>`).join("")}
-    </div>
-
-    <div class="sec-head reveal" id="markets"><h2>Open markets</h2><p class="lede" style="margin-top:14px">Live on devnet. Trade them, or record a reading once a deadline passes.</p></div>
-    <div class="mlist" id="mlist"><div class="empty">Loading markets from devnet…</div></div>
-    <div class="tile span12" style="border-right:0"><p class="dim" style="font-size:14px;max-width:80ch">Oracleless is for facts that live on Solana. Questions about the outside world, like elections or sports, still need an oracle.</p></div>
-  </div>`;
+      <div class="cta-band reveal"><h2>Open a market the chain will settle.</h2>
+        <div><p>Connect a wallet on devnet. Creating a market costs about 0.06 SOL in rent, most of it returned when it settles.</p><button class="btn" style="margin-top:18px" id="bandConnect">${W.pubkey() ? "Open your dashboard" : "Connect wallet"}</button></div></div>
+      <p class="dim" style="text-align:center;margin-top:28px;font-size:13px">Oracleless is for facts that live on Solana. Elections and sports still need an oracle.</p>
+    </section>
+  </main>
+  <footer class="lf"><div class="in"><span>Oracleless, open source (MIT). Devnet.</span><a href="https://github.com/GodlyDeveloper1/oracleless" target="_blank" rel="noopener">GitHub</a><a href="https://predict-pm-amm.dev" target="_blank" rel="noopener">$PREDICT pm-AMM</a><a href="/deploy.html">Deploy the program</a></div></footer>`;
+  bindWallet();
+  const goApp = async () => { try { if (!W.pubkey()) await W.connect(); location.hash = "#/app"; } catch (e) { toast(errText(e), "err"); } };
+  $("#heroConnect").onclick = goApp; $("#bandConnect").onclick = goApp;
   U.reveals();
+  if (scrollTo) setTimeout(() => document.getElementById(scrollTo)?.scrollIntoView({ behavior: "smooth" }), 80);
+  else window.scrollTo({ top: 0 });
 
-  // Resolution race: one orchestrated moment when the hero loads.
-  const raceStart = performance.now();
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const tClock = $("#tClock"), oClock = $("#oClock");
-  const raceTick = (t: number) => {
-    const k = reduce ? 1 : Math.min(1, (t - raceStart - 700) / 5200);
-    if (k < 0) { requestAnimationFrame(raceTick); return; }
-    const fastK = Math.min(1, k * 4.2);
-    oClock.textContent = fastK < 1 ? `${Math.round(fastK * 20)}s` : "~20s";
-    tClock.textContent = k < 0.22 ? "Proposed" : k < 0.48 ? "Waiting 2h" : k < 0.72 ? "Disputed" : k < 1 ? "Voting" : "Up to 6 days";
-    if (fastK >= 1) $("#stamp").classList.add("on");
-    if (k < 1) requestAnimationFrame(raceTick);
+  // product shot flattens as you scroll
+  const shot = $("#shot");
+  const onScroll = () => {
+    const k = Math.min(1, window.scrollY / 420);
+    shot.style.setProperty("--tilt", `${22 * (1 - k)}deg`);
+    shot.style.setProperty("--sc", `${0.94 + 0.06 * k}`);
   };
-  requestAnimationFrame(() => { $("#race").classList.add("go"); requestAnimationFrame(raceTick); });
+  window.addEventListener("scroll", onScroll, { passive: true }); onScroll();
+  stops.push(() => window.removeEventListener("scroll", onScroll));
+
+  // race plays when it scrolls into view
+  const race = $("#race");
+  const io = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return;
+    io.disconnect(); race.classList.add("go");
+    const t0 = performance.now();
+    const tick = (t: number) => {
+      const k = Math.min(1, (t - t0 - 200) / 5200); if (k < 0) { requestAnimationFrame(tick); return; }
+      const f = Math.min(1, k * 4.3);
+      $("#oClock").textContent = f < 1 ? `${Math.round(f * 20)}s` : "~20s, paid";
+      $("#tClock").textContent = k < .22 ? "Proposed" : k < .48 ? "Waiting 2h" : k < .72 ? "Disputed" : k < 1 ? "Voting" : "Up to 6 days";
+      if (k < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }), { threshold: .4 });
+  io.observe(race);
+  U.animateRings();
 
   const JITOSOL = new PublicKey("J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn");
   MAINNET.getAccountInfo(JITOSOL).then(info => {
     if (!info) throw new Error("no account");
-    stops.push(U.skyline($("#sky") as HTMLCanvasElement, info.data, { offset: 36, width: 8 }, { delay: 300 }));
-    $("#heroMeta").textContent = `${info.data.length} bytes, owned by the Token program`;
-    U.countUp($("#hval"), Number(info.data.readBigUInt64LE(36)) / 1e9, 0, " JitoSOL");
+    stops.push(U.skyline($("#sky") as HTMLCanvasElement, info.data, { offset: 36, width: 8 }, { delay: 900, rows: 12 }));
+    const v = Number(info.data.readBigUInt64LE(36)) / 1e9;
+    const el = $("#hval"); const t0 = performance.now();
+    const tick = (t: number) => { const k = Math.min(1, (t - t0) / 1600); const e = 1 - Math.pow(1 - k, 4); el.innerHTML = numHTML(usd(v * e)); if (k < 1) requestAnimationFrame(tick); };
+    setTimeout(() => requestAnimationFrame(tick), 900);
   }).catch(() => {
-    const demo = new Uint8Array(82);
-    for (let i = 0; i < 36; i++) demo[i] = (i * 53) % 256;
-    demo.set([0x8c, 0x1f, 0x52, 0x7e, 0x1c, 0x2b, 0x0f, 0x00], 36); demo[44] = 9; demo[45] = 1;
-    stops.push(U.skyline($("#sky") as HTMLCanvasElement, demo, { offset: 36, width: 8 }, { delay: 300 }));
-    $("#heroMeta").textContent = "Mainnet RPC busy, showing the mint layout";
-    $("#hval").textContent = "the supply";
+    const demo = new Uint8Array(82); for (let i = 0; i < 36; i++) demo[i] = (i * 53) % 256;
+    demo.set([0x8c, 0x1f, 0x52, 0x7e, 0x1c, 0x2b, 0x0f, 0x00], 36); demo[44] = 9;
+    stops.push(U.skyline($("#sky") as HTMLCanvasElement, demo, { offset: 36, width: 8 }, { delay: 900, rows: 12 }));
+    $("#hval").textContent = "Supply";
   });
 
+  loadQuestions().then(renderTicker).catch(() => renderTicker([]));
+}
+
+function renderTicker(rows: Row[]) {
+  const t = $("#ticker"); if (!t) return;
+  const items = rows.length
+    ? rows.map(({ q, m }) => { const y = Math.round((m ? O.yesPrice(m) : .5) * 100); return `<span>${esc(q.title.slice(0, 70))} <b class="y">YES ${y}¢</b> <b class="n">NO ${100 - y}¢</b> <b class="f">${stateLabel(q)}</b></span>`; })
+    : [`<span><b class="f">No oracle.</b> No vote. No dispute window.</span>`, `<span>Markets read the answer from <b class="f">account state</b></span>`, `<span>Trading on the <b class="y">$PREDICT pm-AMM</b></span>`];
+  const html = items.join("");
+  t.innerHTML = `<div class="track2">${html}${html}${html}${html}</div>`;
+}
+
+// ---------------------------------------------------------------------------
+// App shell
+// ---------------------------------------------------------------------------
+function shell(active: string, title: string, actions = "") {
+  const nav = [["app", "Dashboard", "#/app"], ["markets", "Markets", "#/markets"], ["new", "Create market", "#/new"], ["how", "How it works", "#how-page"], ["home", "Home", "#/"]];
+  document.body.innerHTML = `<div class="app">
+    <aside class="sidebar"><a class="logo" href="#/">${U.LOGO}Oracleless</a>
+      ${nav.map(([k, l, h]) => `<a class="it${k === active ? " on" : ""}" href="${h === "#how-page" ? "#/how" : h}">${ICON[k]}${l}</a>`).join("")}
+      <div class="net-card"><b><i></i>Solana devnet</b>Trades settle on the $PREDICT pm-AMM in test mUSDC.</div>
+    </aside>
+    <div>
+      <header class="topbar"><h1>${title}</h1><div class="right">${actions}${walletPill()}</div></header>
+      <nav class="mobile-tabs">${nav.slice(0, 3).map(([k, l, h]) => `<a class="${k === active ? "on" : ""}" href="${h}">${l}</a>`).join("")}</nav>
+      <div class="main" id="app"></div>
+    </div>
+  </div>`;
+  bindWallet();
+  window.scrollTo({ top: 0 });
+  return $("#app");
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard
+// ---------------------------------------------------------------------------
+async function viewDashboard() {
+  const main = shell("app", "Dashboard", `<a class="btn sm yel" href="#/new">Create market</a>`);
+  const me = W.pubkey();
+  if (!me) {
+    main.innerHTML = `<div class="card" style="text-align:center;padding:60px 24px">
+      <div class="num n-lg">Connect a wallet to see your dashboard</div>
+      <p class="dim" style="margin:14px auto 24px;max-width:52ch">Your positions, the markets you created, fees you've earned and markets waiting for a reading all show up here.</p>
+      <button class="btn yel" id="dConnect">Connect wallet</button></div>`;
+    $("#dConnect").onclick = () => W.connect().catch(e => toast(errText(e), "err"));
+    return;
+  }
+  main.innerHTML = `<div class="card"><p class="dim">Loading your dashboard from devnet…</p></div>`;
+  let rows: Row[] = [];
+  try { rows = await loadQuestions(); } catch (e) { main.innerHTML = `<div class="card"><p class="dim">Couldn't reach devnet: ${esc(errText(e))}</p></div>`; return; }
+  const live = rows.filter(r => r.m);
+  const atas: PublicKey[] = [getAssociatedTokenAddressSync(COLLATERAL, me)];
+  live.forEach(({ m }) => atas.push(getAssociatedTokenAddressSync(m!.yesMint, me), getAssociatedTokenAddressSync(m!.noMint, me)));
+  const mine = rows.filter(r => r.q.creator.equals(me));
+  mine.forEach(({ q }) => atas.push(getAssociatedTokenAddressSync(COLLATERAL, O.resolverPda(q.address), true)));
+  const bals = await balances(atas);
+  const usdcBal = Number(bals[0]) / 1e6;
+  type Pos = { r: Row; side: "YES" | "NO"; shares: number; price: number; value: number; claimable: boolean; lost: boolean };
+  const pos: Pos[] = [];
+  live.forEach((r, i) => {
+    const y = Number(bals[1 + i * 2]) / 1e6, n = Number(bals[2 + i * 2]) / 1e6;
+    const p = O.yesPrice(r.m!);
+    const add = (side: "YES" | "NO", shares: number) => {
+      if (shares <= 0) return;
+      const won = r.q.settled && ((side === "YES") === (r.q.outcome === 1));
+      const price = r.q.settled ? (won ? 1 : 0) : side === "YES" ? p : 1 - p;
+      pos.push({ r, side, shares, price, value: shares * price, claimable: r.q.settled && won, lost: r.q.settled && !won });
+    };
+    add("YES", y); add("NO", n);
+  });
+  const feeOf = new Map<string, number>();
+  mine.forEach(({ q }, i) => feeOf.set(q.address.toBase58(), Number(bals[1 + live.length * 2 + i]) / 1e6));
+  const posValue = pos.reduce((a, p) => a + p.value, 0);
+  const claimable = pos.filter(p => p.claimable).reduce((a, p) => a + p.value, 0);
+  const fees = [...feeOf.values()].reduce((a, b) => a + b, 0);
+  const total = usdcBal + posValue;
+  const yesExp = pos.filter(p => !p.r.q.settled && p.side === "YES").reduce((a, p) => a + p.value, 0);
+  const noExp = pos.filter(p => !p.r.q.settled && p.side === "NO").reduce((a, p) => a + p.value, 0);
+  const now = Date.now() / 1000;
+  const waiting = rows.filter(r => !r.q.settled && now >= r.q.endTs);
+
+  main.innerHTML = `
+    <div class="grid g12">
+      <div class="card c8 reveal">
+        <div class="card-h"><span>Total balance</span><span class="seg"><button class="on">mUSDC</button></span></div>
+        <div class="num n-xl" style="margin-top:16px" id="tot">${numHTML(usd(total))}</div>
+        <div class="dim" style="margin-top:8px;font-size:13px">${numHTML(usd(usdcBal))} in your wallet and ${numHTML(usd(posValue))} in ${pos.filter(p => !p.lost).length} position${pos.length === 1 ? "" : "s"}, valued at pm-AMM prices</div>
+        <div style="display:flex;height:12px;border-radius:999px;overflow:hidden;margin-top:22px;background:var(--card-2)">
+          <i style="width:${total ? (usdcBal / total) * 100 : 0}%;background:#fff"></i><i style="width:${total ? (yesExp / total) * 100 : 0}%;background:var(--blue)"></i><i style="width:${total ? (noExp / total) * 100 : 0}%;background:var(--red)"></i><i style="width:${total ? (claimable / total) * 100 : 0}%;background:var(--yellow)"></i></div>
+        <div class="legend"><span><i style="background:#fff"></i>Wallet</span><span><i style="background:var(--blue)"></i>YES positions</span><span><i style="background:var(--red)"></i>NO positions</span><span><i style="background:var(--yellow)"></i>Ready to claim</span></div>
+        <div style="display:flex;gap:10px;margin-top:20px;flex-wrap:wrap"><a class="btn sm" href="#/markets">Find a market</a><button class="btn sm" id="faucet">Get test mUSDC</button></div>
+      </div>
+      <div class="card c4 reveal" style="display:grid;gap:12px;align-content:start">
+        <div class="card-h"><span>At a glance</span></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div style="background:var(--card-2);border-radius:14px;padding:14px"><div class="dim" style="font-size:12px">Ready to claim</div><div class="num n-md" style="margin-top:8px;color:var(--yellow)">${numHTML(usd(claimable))}</div></div>
+          <div style="background:var(--card-2);border-radius:14px;padding:14px"><div class="dim" style="font-size:12px">Creator fees</div><div class="num n-md" style="margin-top:8px">${numHTML(usd(fees))}</div></div>
+          <div style="background:var(--card-2);border-radius:14px;padding:14px"><div class="dim" style="font-size:12px">Open positions</div><div class="num n-md" style="margin-top:8px">${pos.filter(p => !p.r.q.settled).length}</div></div>
+          <div style="background:var(--card-2);border-radius:14px;padding:14px"><div class="dim" style="font-size:12px">Markets you made</div><div class="num n-md" style="margin-top:8px">${mine.length}</div></div>
+        </div>
+        <div style="background:var(--card-2);border-radius:14px;padding:14px"><div class="dim" style="font-size:12px">Waiting for a reading</div><div style="display:flex;justify-content:space-between;align-items:end;margin-top:8px"><div class="num n-md">${waiting.length}</div><span class="dim" style="font-size:12px">anyone can settle these</span></div></div>
+      </div>
+
+      <div class="card c12 reveal"><div class="card-h"><span><b>Your positions</b></span><span>${pos.length} total</span></div>
+        ${pos.length ? `<div class="tblwrap"><table class="tbl"><thead><tr><th>Market</th><th>Side</th><th>Shares</th><th>Price</th><th>Value</th><th></th></tr></thead><tbody>${pos.map(p => `
+          <tr class="link" data-href="#/m/${p.r.q.address.toBase58()}"><td><div class="q">${esc(p.r.q.title)}</div><div class="sub">${stateLabel(p.r.q)}</div></td>
+          <td><span class="chip ${p.side === "YES" ? "solid-y" : "solid-n"}">${p.side}</span></td><td>${p.shares.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td>
+          <td>${Math.round(p.price * 100)}¢</td><td><b>${numHTML(usd(p.value))}</b></td>
+          <td>${p.claimable ? `<span class="chip solid-f">Claim</span>` : p.lost ? `<span class="chip">Lost</span>` : `<span class="chip">Trade</span>`}</td></tr>`).join("")}</tbody></table></div>`
+          : `<div class="empty">You don't hold any YES or NO yet. <a href="#/markets">Browse markets</a></div>`}
+      </div>
+
+      <div class="card c7 reveal"><div class="card-h"><span><b>Markets you created</b></span><a class="chip f" href="#/new">New market</a></div>
+        ${mine.length ? `<div class="tblwrap"><table class="tbl"><thead><tr><th>Market</th><th>Status</th><th>Fees</th><th></th></tr></thead><tbody>${mine.map(({ q }) => {
+          const f = feeOf.get(q.address.toBase58()) ?? 0;
+          return `<tr><td><a class="q" href="#/m/${q.address.toBase58()}">${esc(q.title)}</a></td><td>${stateChip(q)}</td><td>${numHTML(usd(f))}</td>
+            <td><button class="btn sm sweep" data-q="${q.address.toBase58()}" ${f > 0 ? "" : "disabled"}>Collect fees</button></td></tr>`;
+        }).join("")}</tbody></table></div>` : `<div class="empty">You haven't opened a market yet. <a href="#/new">Create one</a></div>`}
+      </div>
+      <div class="card c5 reveal"><div class="card-h"><span><b>Waiting for a reading</b></span><span>Anyone can do this</span></div>
+        ${waiting.length ? `<div style="display:grid;gap:10px;margin-top:16px">${waiting.map(({ q }) => `
+          <a href="#/m/${q.address.toBase58()}" style="display:flex;justify-content:space-between;gap:12px;align-items:center;background:var(--card-2);border-radius:14px;padding:12px 14px">
+            <span style="font-weight:600;font-size:14px">${esc(q.title.slice(0, 64))}${q.title.length > 64 ? "…" : ""}</span>${stateChip(q)}</a>`).join("")}</div>`
+          : `<div class="empty">Nothing to settle right now.</div>`}
+      </div>
+    </div>`;
+  U.reveals(main); bindRows(main);
+  main.querySelectorAll<HTMLButtonElement>(".sweep").forEach(b => b.onclick = async () => {
+    const r = mine.find(x => x.q.address.toBase58() === b.dataset.q)!;
+    try {
+      const sigs = await W.sendAll(DEVNET, [[createAssociatedTokenAccountIdempotentInstruction(me, getAssociatedTokenAddressSync(COLLATERAL, me), me, COLLATERAL), O.sweepFeesIx(r.q, COLLATERAL)]]);
+      toast(`Fees collected. ${txLink(sigs[0])}`); viewDashboard();
+    } catch (e) { toast(errText(e), "err", 9000); }
+  });
+  $("#faucet").onclick = () => faucet(() => viewDashboard());
+}
+
+async function faucet(after: () => void) {
   try {
-    const rows = await loadQuestions();
-    renderTicker(rows);
-    const list = $("#mlist");
-    if (!rows.length) { list.innerHTML = `<div class="empty">No markets yet. <a href="#/new">Create the first one.</a></div>`; return; }
-    list.innerHTML = rows.map(({ q, m }) => {
-      const y = Math.round((m ? O.yesPrice(m) : 0.5) * 100);
-      return `<a class="mrow reveal" href="#/m/${q.address.toBase58()}">
-        <div><h3>${esc(q.title)}</h3><div class="meta">Reads ${O.short(q.target)}, opened at ${q.openingValue.toLocaleString("en-US")}</div></div>
-        <div class="odds-mini"><div class="nums"><span style="color:var(--blue)">YES ${y}¢</span><span style="color:var(--red)">NO ${100 - y}¢</span></div>
-          <div class="barline"><i style="background:var(--blue);flex-grow:${y}"></i><i style="background:var(--red);flex-grow:${100 - y}"></i></div></div>
-        <div class="st">${q.settled ? `<span style="color:${q.outcome === 1 ? "var(--blue)" : "var(--red)"}">${stateLabel(q)}</span>` : stateLabel(q)}</div></a>`;
-    }).join("");
-    U.reveals(list);
-  } catch (e) {
-    $("#mlist").innerHTML = `<div class="empty">Couldn't load markets from devnet: ${esc(errText(e))}. Reload to try again.</div>`;
+    const r = await fetch("https://pm-amm-devnet.vercel.app/api/faucet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ wallet: W.pubkey()!.toBase58() }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || (r.status === 429 ? "The faucet allows one claim per hour. Try again later." : `Faucet error ${r.status}`));
+    toast("1,000 mUSDC sent to your wallet."); setTimeout(after, 2500);
+  } catch (e: any) {
+    toast(`${esc(errText(e))} You can also claim at <a href="https://pm-amm-devnet.vercel.app" target="_blank" rel="noopener">pm-amm-devnet.vercel.app</a>.`, "err", 10000);
   }
 }
 
-//
-
 // ---------------------------------------------------------------------------
-// How it settles
+// Markets
 // ---------------------------------------------------------------------------
-function viewHow() {
-  app.innerHTML = `<div class="frame">
-    <div class="bento">
-      <div class="tile span12 hero-tile">
-        <h1 style="max-width:14ch">${U.words("The answer is already on chain.")}</h1>
-        <p class="lede">A market names one account, the program that must own it, and where the answer sits in its data. Oracleless checks all three when the market is created, so a market can never point at something it can't read.</p>
-      </div>
-      <div class="tile span12 cross" style="padding:56px 0 0">
-        <div class="timeline" id="tl">
-          <div class="deadline"><span>Deadline</span></div>
-          <div class="gap" style="left:calc(30% + 54px);width:calc(18% - 54px)"><span>≥ 20 slots</span></div>
-          <div class="gap" style="left:calc(48% + 54px);width:calc(18% - 54px)"><span>≥ 20 slots</span></div>
-          <div class="obs" style="left:30%">1</div><div class="obs" style="left:48%">2</div><div class="obs" style="left:66%">3</div>
-          <div class="verdict">Median ≥ threshold: YES</div>
-        </div>
-      </div>
-    </div>
-    <div class="bento steps" style="border-top:0">
-      <div class="tile span4 reveal"><div class="n">1</div><h3>Readings, not a snapshot</h3><p>After the deadline anyone can record a reading. Each must land at least 20 slots after the last, so a value held for one transaction or one slot can't decide the market.</p></div>
-      <div class="tile span4 reveal" style="transition-delay:.1s"><div class="n">2</div><h3>The median decides</h3><p>With three readings recorded, anyone can call settle. The middle value is compared with the threshold inside the program.</p></div>
-      <div class="tile span4 noright reveal" style="transition-delay:.2s"><div class="n">3</div><h3>pm-AMM resolves by CPI</h3><p>The pm-AMM market's authority is a program address only settle can sign for. Winners redeem 1 USDC per winning token.</p></div>
-    </div>
-    <div class="sec-head reveal"><h2>Why this belongs on Solana</h2></div>
-    <div class="bento">
-      <div class="tile span4 reveal"><h3>Everything is an account</h3><p class="dim" style="margin-top:10px">Balances, supplies, votes and program state all sit in accounts with known layouts. One instruction can read any of them.</p></div>
-      <div class="tile span4 reveal" style="transition-delay:.1s"><h3>Slots are fast and cheap</h3><p class="dim" style="margin-top:10px">Three spaced readings take seconds and cost a fraction of a cent, so manipulation resistance is nearly free.</p></div>
-      <div class="tile span4 noright reveal" style="transition-delay:.2s"><h3>Settlement is composable</h3><p class="dim" style="margin-top:10px">The resolver is a PDA, so any pm-AMM market can be handed to code instead of a person with a key.</p></div>
-    </div>
-  </div>`;
-  U.reveals();
-  const tl = $("#tl");
-  const io = new IntersectionObserver(es => es.forEach(e => {
-    if (!e.isIntersecting) return;
-    tl.querySelectorAll<HTMLElement>(".obs").forEach((o, i) => setTimeout(() => o.classList.add("land"), 200 + i * 420));
-    tl.querySelectorAll<HTMLElement>(".gap").forEach((g, i) => setTimeout(() => g.classList.add("land"), 600 + i * 420));
-    tl.querySelector(".verdict")!.classList.add("land");
-    io.disconnect();
-  }), { threshold: 0.5 });
-  io.observe(tl);
+async function viewMarkets() {
+  const main = shell("markets", "Markets", `<a class="btn sm yel" href="#/new">Create market</a>`);
+  main.innerHTML = `<div class="card"><div class="card-h"><span><b>All markets</b></span><span class="seg" id="mf"><button class="on" data-f="open">Open</button><button data-f="settle">Needs settling</button><button data-f="done">Settled</button><button data-f="all">All</button></span></div><div id="mlist"><p class="empty">Loading markets from devnet…</p></div></div>`;
+  let rows: Row[] = [];
+  try { rows = await loadQuestions(); } catch (e) { $("#mlist").innerHTML = `<p class="empty">Couldn't reach devnet: ${esc(errText(e))}</p>`; return; }
+  const now = () => Date.now() / 1000;
+  const draw = (f: string) => {
+    const pick = rows.filter(r => f === "all" ? true : f === "done" ? r.q.settled : f === "settle" ? !r.q.settled && now() >= r.q.endTs : !r.q.settled && now() < r.q.endTs);
+    $("#mlist").innerHTML = marketsTable(pick, f === "open" ? `No open markets. <a href="#/new">Create one</a>` : "Nothing here yet.");
+    bindRows($("#mlist"));
+  };
+  $("#mf").querySelectorAll<HTMLButtonElement>("button").forEach(b => b.onclick = () => { $("#mf").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); draw(b.dataset.f!); });
+  draw("open");
 }
 
 // ---------------------------------------------------------------------------
 // Create
 // ---------------------------------------------------------------------------
-// ----- create -----
 async function viewNew() {
+  const main = shell("new", "Create market");
   const want = location.hash.split("/")[2];
   let tpl = TEMPLATES.find(t => t.id === want) ?? TEMPLATES[1];
   let info: AccountInfo<Buffer> | null = null;
   let units = { decimals: 0, unit: "" };
   let cmp: O.Cmp = O.Cmp.Gte;
   let customOffset = 0, customKind = O.Kind.U64;
+  let skyKey = "";
   const defaultEnd = new Date(Date.now() + 3 * 86400e3);
   const localIso = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
-  app.innerHTML = `<div class="frame">
-  <div class="bento"><div class="tile span12 hero-tile" style="padding-bottom:36px"><h1 style="max-width:14ch">${U.words("Ask a question the chain can answer.")}</h1>
-    <p class="lede">Point at an account, pick the field that holds the answer, set a threshold. The program checks it can read the field before the market opens.</p></div></div>
-  <div class="form">
-    <div class="field"><div class="lab">What should the market read?</div><div class="tpls" id="tpls"></div></div>
-    <div class="field"><label class="lab" for="addr">Account address<span id="addrHint">Paste any devnet account.</span></label>
-      <input id="addr" placeholder="e.g. 3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ" spellcheck="false" autocomplete="off"></div>
-    <div id="scard" hidden>
-      <div class="bento" style="border-top:0">
-        <div class="tile span8"><div class="k"><span id="sowner"></span><span id="ssize"></span></div><canvas class="skyline" id="nsky" style="margin-top:16px;height:160px"></canvas>
-          <div class="bytes" id="nstrip"></div></div>
-        <div class="tile span4 noright" style="display:flex;flex-direction:column;justify-content:space-between;gap:18px">
-          <div class="k"><span id="sfield"></span></div><div><div class="mid" id="sval">…</div><div class="dim" style="margin-top:6px;font-size:14px">Live value of the field</div></div>
-          <div id="nowv" class="k"></div></div>
+  main.innerHTML = `<div class="grid g12">
+    <div class="card c7" style="display:grid;gap:22px;align-content:start">
+      <div><div class="card-h"><span><b>1. What should the market read?</b></span></div><div class="tpls" id="tpls"></div></div>
+      <label class="f">2. Account address <span class="h">Any devnet account. The program checks its owner and layout before the market opens.</span>
+        <input id="addr" placeholder="e.g. 3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ" spellcheck="false" autocomplete="off"></label>
+      <div id="customRow" class="grid" style="grid-template-columns:1fr 1fr 1.4fr" hidden>
+        <label class="f">Offset <span class="h">Or click a byte</span><input id="coff" type="number" min="0" value="0"></label>
+        <label class="f">Type<select id="ckind"><option value="1">u8</option><option value="2">u16</option><option value="3">u32</option><option value="4" selected>u64</option><option value="5">i64</option></select></label>
+        <label class="f">Owner program<input id="cowner" spellcheck="false"></label>
+      </div>
+      <div class="grid" style="grid-template-columns:auto 1fr;align-items:end">
+        <div><div style="font-weight:600;font-size:14px;margin-bottom:8px">3. YES if the value is</div><div class="cmps" id="cmps"></div></div>
+        <label class="f">Threshold <span class="h" id="thrHint">Raw value</span><input id="thr" inputmode="decimal" placeholder="0"></label>
+      </div>
+      <div class="grid" style="grid-template-columns:1.3fr 1fr 1fr">
+        <label class="f">4. Deadline<input id="end" type="datetime-local" value="${localIso(defaultEnd)}"></label>
+        <label class="f">Starting YES price<select id="seed"><option value="5000" selected>50%</option><option value="2500">25%</option><option value="7500">75%</option></select></label>
+        <label class="f">Liquidity (mUSDC)<input id="liq" type="number" min="10" value="100"></label>
+      </div>
+      <label class="f">Question shown to traders <span class="h">Written from your choices. Edit it if you like.</span><input id="title" maxlength="160"></label>
+    </div>
+    <div class="c5" style="display:grid;gap:14px;align-content:start">
+      <div class="card" id="scard">
+        <div class="card-h"><span id="sowner">Account preview</span><span id="ssize"></span></div>
+        <div class="num n-lg" style="margin-top:14px" id="sval">—</div>
+        <div class="dim" style="font-size:13px;margin-top:6px" id="sfield">Paste an address to read it live.</div>
+        <canvas class="skyline" id="nsky" style="height:110px;margin-top:16px"></canvas>
+        <div class="bytes" id="nstrip"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><span>Preview</span><span id="nowv"></span></div>
+        <div class="sentence" id="sent" style="margin-top:12px">Pick an account to build the question.</div>
+        <div class="check" id="chk" style="margin-top:16px" hidden></div>
+        <button class="btn yel" id="create" style="width:100%;margin-top:16px" disabled>Create market</button>
+        <p class="dim" style="font-size:12px;margin-top:10px">About 0.06 devnet SOL in rent, mostly returned at settlement, plus your liquidity. One wallet prompt.</p>
       </div>
     </div>
-    <div class="row3" id="customRow" hidden>
-      <div class="field"><label class="lab" for="coff">Offset<span>Or click a byte</span></label><input id="coff" type="number" min="0" value="0"></div>
-      <div class="field"><label class="lab" for="ckind">Type</label><select id="ckind"><option value="1">u8</option><option value="2">u16</option><option value="3">u32</option><option value="4" selected>u64</option><option value="5">i64</option></select></div>
-      <div class="field"><label class="lab" for="cowner">Owner program</label><input id="cowner" spellcheck="false"></div>
-    </div>
-    <div class="row2">
-      <div class="field"><div class="lab">Resolves YES if the value is</div><div class="cmps" id="cmps"></div></div>
-      <div class="field"><label class="lab" for="thr">Threshold<span id="thrHint">Raw value</span></label><input id="thr" inputmode="decimal" placeholder="0"></div>
-    </div>
-    <div class="row3">
-      <div class="field"><label class="lab" for="end">Deadline</label><input id="end" type="datetime-local" value="${localIso(defaultEnd)}"></div>
-      <div class="field"><label class="lab" for="seed">Starting YES price</label><select id="seed"><option value="5000" selected>50%</option><option value="2500">25%</option><option value="7500">75%</option></select></div>
-      <div class="field"><label class="lab" for="liq">Your liquidity<span>mUSDC, at least 10</span></label><input id="liq" type="number" min="10" value="100"></div>
-    </div>
-    <div class="field"><label class="lab" for="title">Question shown to traders<span>Written from your choices. Edit it if you like.</span></label><input id="title" maxlength="160"></div>
-    <div class="sentence" id="sent">Pick an account to build the question.</div>
-    <div class="check" id="chk" hidden></div>
-    <div class="field" style="grid-template-columns:auto 1fr;align-items:center;gap:18px;border-bottom:0;padding-bottom:64px">
-      <button class="btn yel" id="create" disabled>Create market</button>
-      <span class="dim" style="font-size:14px">About 0.06 devnet SOL in rent, mostly returned at settlement, plus your liquidity. Two transactions, one wallet prompt.</span>
-    </div>
-  </div></div>`;
+  </div>`;
 
   const cmpsEl = $("#cmps");
   cmpsEl.innerHTML = O.CMP_SYMBOL.map((s, i) => `<button data-c="${i}" class="${i === cmp ? "on" : ""}" aria-label="${O.CMP_WORDS[i]}">${s}</button>`).join("");
   cmpsEl.querySelectorAll<HTMLButtonElement>("button").forEach(b => b.onclick = () => { cmp = Number(b.dataset.c); cmpsEl.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); update(); });
-
   const tplsEl = $("#tpls");
   const drawTpls = () => {
     tplsEl.innerHTML = TEMPLATES.map(t => `<button class="tpl ${t === tpl ? "on" : ""}" data-t="${t.id}">${t.name}<small>${t.hint}</small></button>`).join("");
@@ -436,16 +586,12 @@ async function viewNew() {
     const kind = custom ? customKind : tpl.kind;
     const offset = custom ? customOffset : tpl.offset;
     const width = [0, 1, 2, 4, 8, 8][kind];
-    return {
-      target: new PublicKey(($("#addr") as HTMLInputElement).value.trim()),
-      expectedOwner: owner, kind, offset,
-      minDataLen: kind === O.Kind.Lamports ? 0 : custom ? offset + width : tpl.minLen,
-      discriminator: tpl.disc, comparator: cmp, threshold: 0n,
-    };
+    return { target: new PublicKey(($("#addr") as HTMLInputElement).value.trim()), expectedOwner: owner, kind, offset,
+      minDataLen: kind === O.Kind.Lamports ? 0 : custom ? offset + width : tpl.minLen, discriminator: tpl.disc, comparator: cmp, threshold: 0n };
   };
-
   let titleEdited = false;
   ($("#title") as HTMLInputElement).oninput = () => { titleEdited = true; update(); };
+  const bad = (msg: string) => { const c = $("#chk"); c.hidden = false; c.className = "check bad"; c.textContent = msg; ($("#create") as HTMLButtonElement).disabled = true; };
 
   function update() {
     const s = spec(); const btn = $("#create") as HTMLButtonElement; const chk = $("#chk");
@@ -453,24 +599,21 @@ async function viewNew() {
     const r = O.readValue(info, s);
     const width = [0, 1, 2, 4, 8, 8][s.kind];
     const fld = s.kind === O.Kind.Lamports ? null : { offset: s.offset, width };
-    renderBytes($("#nstrip"), info.data, fld,
-      { max: 256, pick: tpl.id === "custom" ? (i: number) => { customOffset = i; ($("#coff") as HTMLInputElement).value = String(i); update(); } : undefined });
-    const key = `${info.data.length}:${s.offset}:${width}:${s.kind}`;
-    if ((window as any).__skyKey !== key) { (window as any).__skyKey = key; stopAll(); stops.push(U.skyline($("#nsky") as HTMLCanvasElement, info.data, fld, { max: 256 })); }
-    $("#sowner").innerHTML = `<span>Owner <b>${O.short(info.owner)}</b></span>`;
-    $("#ssize").textContent = `${info.data.length} bytes${info.data.length > 256 ? " (first 256 shown)" : ""}`;
-    $("#sfield").textContent = s.kind === O.Kind.Lamports ? "Lamports held by the account" : `Bytes ${s.offset}–${s.offset + width - 1} as ${["", "u8", "u16", "u32", "u64", "i64"][s.kind]}`;
+    renderBytes($("#nstrip"), info.data, fld, { max: 120, pick: tpl.id === "custom" ? (i: number) => { customOffset = i; ($("#coff") as HTMLInputElement).value = String(i); update(); } : undefined });
+    const key = `${($("#addr") as HTMLInputElement).value}:${s.offset}:${width}:${s.kind}`;
+    if (skyKey !== key) { skyKey = key; stopAll(); stops.push(U.skyline($("#nsky") as HTMLCanvasElement, info.data, fld, { max: 165, rows: 12 })); }
+    $("#sowner").innerHTML = `Owner <b>${O.short(info.owner)}</b>`;
+    $("#ssize").textContent = `${info.data.length} bytes`;
+    $("#sfield").textContent = s.kind === O.Kind.Lamports ? "Lamports held by the account, read live" : `Bytes ${s.offset}–${s.offset + width - 1} as ${["", "u8", "u16", "u32", "u64", "i64"][s.kind]}, read live`;
     $("#thrHint").textContent = units.unit ? `In ${units.unit}${units.decimals ? `, ${units.decimals} decimals` : ""}` : "Raw value";
     let thr = 0n; let thrOk = true;
     try { thr = parseUnits(($("#thr") as HTMLInputElement).value || "0", units.decimals); } catch { thrOk = false; }
-    if (!r.ok) {
-      $("#nowv").innerHTML = ""; $("#sval").textContent = "—"; chk.hidden = false; chk.className = "check bad"; chk.textContent = r.reason; btn.disabled = true;
-    } else {
-      $("#sval").textContent = `${fmt(r.value, units.decimals)} ${units.unit}`;
+    if (!r.ok) { $("#sval").textContent = "—"; $("#nowv").innerHTML = ""; bad(r.reason); }
+    else {
+      $("#sval").innerHTML = `${numHTML(fmt(r.value, units.decimals))} <span class="dim" style="font-size:.45em">${units.unit}</span>`;
       const yesNow = O.evalCmp(cmp, r.value, thr);
-      chk.hidden = false; chk.className = "check good";
-      chk.textContent = "The program can read this field.";
-      $("#nowv").innerHTML = `<span>If it settled now</span><b style="color:${yesNow ? "var(--blue)" : "var(--red)"}">${yesNow ? "YES" : "NO"}</b>`;
+      chk.hidden = false; chk.className = "check"; chk.textContent = "The program can read this field.";
+      $("#nowv").innerHTML = `<span class="chip ${yesNow ? "solid-y" : "solid-n"}">Settles ${yesNow ? "YES" : "NO"} right now</span>`;
       btn.disabled = !thrOk;
     }
     const end = Math.floor(new Date(($("#end") as HTMLInputElement).value).getTime() / 1000);
@@ -478,19 +621,17 @@ async function viewNew() {
     if (!titleEdited) ($("#title") as HTMLInputElement).value = auto.slice(0, 160);
     $("#sent").textContent = ($("#title") as HTMLInputElement).value;
   }
-
   async function load() {
     const a = ($("#addr") as HTMLInputElement).value.trim();
-    info = null; $("#scard").hidden = true; ($("#create") as HTMLButtonElement).disabled = true;
+    info = null; ($("#create") as HTMLButtonElement).disabled = true;
     if (!a) return;
-    let pk: PublicKey; try { pk = new PublicKey(a); } catch { const c = $("#chk"); c.hidden = false; c.className = "check bad"; c.textContent = "That isn't a valid Solana address."; return; }
+    let pk: PublicKey; try { pk = new PublicKey(a); } catch { return bad("That isn't a valid Solana address."); }
     try {
       info = await DEVNET.getAccountInfo(pk) as AccountInfo<Buffer> | null;
-      if (!info) { const c = $("#chk"); c.hidden = false; c.className = "check bad"; c.textContent = "No account at that address on devnet."; return; }
+      if (!info) return bad("No account at that address on devnet.");
       if (tpl.id === "custom" && !($("#cowner") as HTMLInputElement).value) ($("#cowner") as HTMLInputElement).value = info.owner.toBase58();
       units = tpl.id === "custom" ? { decimals: 0, unit: "" } : await tpl.unit(info, DEVNET).catch(() => ({ decimals: 0, unit: "" }));
-      $("#scard").hidden = false; (window as any).__skyKey = "";
-      update();
+      skyKey = ""; update();
     } catch (e) { toast(errText(e), "err"); }
   }
   ($("#addr") as HTMLInputElement).addEventListener("change", load);
@@ -511,16 +652,13 @@ async function viewNew() {
       const liq = BigInt(Math.round(Number(($("#liq") as HTMLInputElement).value) * 1e6));
       if (liq < 10_000_000n) throw new Error("Add at least 10 mUSDC of liquidity.");
       const bal = await DEVNET.getTokenAccountBalance(getAssociatedTokenAddressSync(COLLATERAL, me)).catch(() => null);
-      if (!bal || BigInt(bal.value.amount) < liq) throw new Error(`You need ${Number(liq) / 1e6} mUSDC. Use “Get test mUSDC” on any market page, or the pm-AMM faucet.`);
+      if (!bal || BigInt(bal.value.amount) < liq) throw new Error(`You need ${Number(liq) / 1e6} mUSDC. Use “Get test mUSDC” on your dashboard.`);
       const marketId = O.randomMarketId();
       const title = ($("#title") as HTMLInputElement).value.trim() || "Oracleless market";
-      const name = title.length > 64 ? title.slice(0, 61) + "..." : title;
+      let name = title; while (Buffer.byteLength(name) > 64) name = name.slice(0, -4) + "...";
       btn.disabled = true; btn.textContent = "Waiting for your wallet…";
-      const create = O.createQuestionIxs({
-        ...s, threshold, creator: me, marketId, endTs, name: Buffer.byteLength(name) > 64 ? name.slice(0, 40) : name, title: title.slice(0, 160),
-        initialPriceBps: Number(($("#seed") as HTMLSelectElement).value), gapSlots: 20,
-        resolverFunding: 60_000_000n, collateralMint: COLLATERAL,
-      });
+      const create = O.createQuestionIxs({ ...s, threshold, creator: me, marketId, endTs, name, title: title.slice(0, 160),
+        initialPriceBps: Number(($("#seed") as HTMLSelectElement).value), gapSlots: 20, resolverFunding: 60_000_000n, collateralMint: COLLATERAL });
       const deposit = O.depositIxs(me, O.marketPda(marketId), COLLATERAL, liq);
       const sigs = await W.sendAll(DEVNET, [create, deposit]);
       toast(`Market created. ${txLink(sigs[0])}`);
@@ -532,15 +670,15 @@ async function viewNew() {
 // ---------------------------------------------------------------------------
 // Market
 // ---------------------------------------------------------------------------
-let pollTimer: any;
 async function viewMarket(addr: string) {
-  let qpk: PublicKey; try { qpk = new PublicKey(addr); } catch { app.innerHTML = `<div class="frame"><p class="empty">That market address isn't valid. <a href="#/">See all markets.</a></p></div>`; return; }
-  app.innerHTML = `<div class="frame"><p class="empty">Loading market…</p></div>`;
-  let lastSky = "";
+  const main = shell("markets", "Market", `<a class="btn sm" href="#/markets">All markets</a>`);
+  let qpk: PublicKey; try { qpk = new PublicKey(addr); } catch { main.innerHTML = `<div class="card"><p class="empty">That market address isn't valid. <a href="#/markets">See all markets</a></p></div>`; return; }
+  main.innerHTML = `<div class="card"><p class="dim">Loading market…</p></div>`;
+  let firstDraw = true;
 
   const draw = async () => {
     const qi = await DEVNET.getAccountInfo(qpk);
-    if (!qi) { app.innerHTML = `<div class="frame"><p class="empty">No Oracleless market at this address on devnet. <a href="#/">See all markets.</a></p></div>`; return; }
+    if (!qi) { main.innerHTML = `<div class="card"><p class="empty">No Oracleless market at this address on devnet. <a href="#/markets">See all markets</a></p></div>`; return; }
     const q = O.decodeQuestion(qpk, qi.data as Buffer);
     const [mi, ti] = await DEVNET.getMultipleAccountsInfo([q.pmMarket, q.target]);
     const m = mi ? O.decodePmMarket(mi.data as Buffer) : null;
@@ -549,11 +687,7 @@ async function viewMarket(addr: string) {
     const p = m ? O.yesPrice(m) : 0.5;
     const me = W.pubkey();
     let yesBal = 0n, noBal = 0n, usdc = 0n;
-    if (me && m) {
-      const bals = await DEVNET.getMultipleAccountsInfo([
-        getAssociatedTokenAddressSync(m.yesMint, me), getAssociatedTokenAddressSync(m.noMint, me), getAssociatedTokenAddressSync(COLLATERAL, me)]);
-      [yesBal, noBal, usdc] = bals.map(b => (b ? (b.data as Buffer).readBigUInt64LE(64) : 0n));
-    }
+    if (me && m) [yesBal, noBal, usdc] = await balances([getAssociatedTokenAddressSync(m.yesMint, me), getAssociatedTokenAddressSync(m.noMint, me), getAssociatedTokenAddressSync(COLLATERAL, me)]);
     const now = Date.now() / 1000;
     const afterDeadline = now >= q.endTs;
     const slot = afterDeadline && q.obsCount > 0 && q.obsCount < 3 ? await DEVNET.getSlot() : 0;
@@ -561,71 +695,58 @@ async function viewMarket(addr: string) {
     const liveV = live.ok ? live.value : null;
     const thrN = Number(q.threshold); const curN = liveV !== null ? Number(liveV) : 0;
     const scaleMax = Math.max(thrN, curN, Number(q.openingValue), 1) * 1.25;
-    const fmtU = (v: bigint) => `${fmt(v, units.decimals)}${units.unit ? " " + units.unit : ""}`;
+    const fmtU = (v: bigint) => `${numHTML(fmt(v, units.decimals))}${units.unit ? ` <span class="dim" style="font-size:.5em">${units.unit}</span>` : ""}`;
     const width = [0, 1, 2, 4, 8, 8][q.kind];
     const yesNow = liveV !== null && O.evalCmp(q.comparator, liveV, q.threshold);
     const focused = (document.activeElement as HTMLInputElement | null)?.id;
     const amtVal = ($("#amt") as HTMLInputElement | null)?.value ?? "10";
+    const y = Math.round(p * 100);
 
-    const actions = q.settled
-      ? (me && m && (q.outcome === 1 ? yesBal : noBal) > 0n
-        ? `<button class="btn ${q.outcome === 1 ? "yes" : "no"}" id="claim">Claim ${fmt(q.outcome === 1 ? yesBal : noBal, 6)} mUSDC</button>` : `<span class="dim">Winners redeem 1 mUSDC per winning token.</span>`)
-      : !afterDeadline ? `<span class="dim">Readings open at the deadline, ${new Date(q.endTs * 1000).toLocaleString()}.</span>`
-      : q.obsCount < 3 ? `<button class="btn yel" id="observe" ${nextIn > 0 ? "disabled" : ""}>${nextIn > 0 ? `Next reading in about ${nextIn} slots` : `Record reading ${q.obsCount + 1} of 3`}</button><span class="dim" style="font-size:14px">Anyone can do this. It costs one transaction fee.</span>`
-      : `<button class="btn solid" id="settle">Settle market</button><span class="dim" style="font-size:14px">Takes the median and resolves the pm-AMM market.</span>`;
+    const action = q.settled
+      ? (me && m && (q.outcome === 1 ? yesBal : noBal) > 0n ? `<button class="btn ${q.outcome === 1 ? "yes" : "no"}" id="claim">Claim ${fmt(q.outcome === 1 ? yesBal : noBal, 6)} mUSDC</button>` : `<span class="dim">Winners redeem 1 mUSDC per winning token.</span>`)
+      : !afterDeadline ? `<span class="dim">Readings open at the deadline.</span>`
+      : q.obsCount < 3 ? `<button class="btn yel" id="observe" ${nextIn > 0 ? "disabled" : ""}>${nextIn > 0 ? `Next reading in about ${nextIn} slots` : `Record reading ${q.obsCount + 1} of 3`}</button><span class="dim" style="font-size:13px">Anyone can do this for one transaction fee.</span>`
+      : `<button class="btn solid" id="settle">Settle market</button><span class="dim" style="font-size:13px">Takes the median and resolves the pm-AMM market.</span>`;
 
-    app.innerHTML = `<div class="frame">
-      <div class="bento">
-        <div class="tile span8" style="padding-top:44px;padding-bottom:30px">
-          <h1 class="mq-title">${esc(q.title)}</h1>
-          <div class="facts">
-            <a href="${ex(q.target.toBase58())}" target="_blank" rel="noopener">Reads ${O.short(q.target)}</a>
-            <span>Owner ${O.short(q.expectedOwner)}</span>
-            <span>${q.kind === O.Kind.Lamports ? "Lamports" : `Bytes ${q.offset}–${q.offset + width - 1}`}</span>
-            <a href="${ex(q.pmMarket.toBase58())}" target="_blank" rel="noopener">pm-AMM market</a>
-          </div>
-        </div>
-        <div class="tile span4 noright hatch" style="display:flex;flex-direction:column;justify-content:space-between;gap:20px">
-          <div class="k"><span>${q.settled ? "Status" : afterDeadline ? "Deadline passed" : "Ends in"}</span><b>${new Date(q.endTs * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</b></div>
-          ${q.settled ? `<div class="digits" style="color:${q.outcome === 1 ? "var(--blue)" : "var(--red)"}">Settled ${q.outcome === 1 ? "YES" : "NO"}</div>`
-            : afterDeadline ? `<div class="digits">${q.obsCount}<small>of 3 readings</small></div>` : `<div class="digits" id="cd"></div>`}
-          <div class="k"><span>Resolver</span><b>PDA ${O.short(O.resolverPda(q.address))}</b></div>
-        </div>
-        <div class="tile span8">
-          <div class="k"><span>The fact, read live from devnet</span><span>${liveV !== null && !q.settled ? `Settling now would give <b style="color:${yesNow ? "var(--blue)" : "var(--red)"}">${yesNow ? "YES" : "NO"}</b>` : ""}</span></div>
-          <div class="big" style="margin-top:14px">${liveV !== null ? fmtU(liveV) : "Unreadable"}</div>
-          <div class="gauge"><div class="fill" style="width:${Math.min(100, (curN / scaleMax) * 100)}%"></div><div class="thr" style="left:${(thrN / scaleMax) * 100}%"><span>${O.CMP_SYMBOL[q.comparator]} ${fmt(q.threshold, units.decimals)}</span></div></div>
-          <canvas class="skyline" id="msky" style="height:130px"></canvas>
-          <div class="legend"><span><i style="background:#ffd400"></i>The watched field inside the account's ${ti ? ti.data.length : 0} bytes</span><span>Opened at ${fmtU(q.openingValue)}</span></div>
-        </div>
-        <div class="tile span4 noright">
-          <div class="k"><span>Price on the pm-AMM</span><span><b style="color:var(--blue)">YES ${Math.round(p * 100)}¢</b>&nbsp;&nbsp;<b style="color:var(--red)">NO ${100 - Math.round(p * 100)}¢</b></span></div>
-          ${U.ring(p)}
-          ${!q.settled && !afterDeadline ? `<div class="trade">
-            <input id="amt" type="number" min="1" value="${esc(amtVal)}" aria-label="Amount in mUSDC">
-            <div class="sides"><button class="btn yes" id="buyY">Buy YES</button><button class="btn no" id="buyN">Buy NO</button></div>
-            <p class="dim" style="font-size:13px">2% fee: half to the market creator, half to the $PREDICT DAO.</p>
-          </div>` : `<p class="dim" style="margin-top:14px">Trading closed at the deadline.</p>`}
-          ${me ? `<p class="hold">You hold <b>${fmt(yesBal, 6)} YES</b>, <b>${fmt(noBal, 6)} NO</b> and <b>${fmt(usdc, 6)} mUSDC</b>.</p>
-            <button class="btn" id="faucet" style="margin-top:12px">Get test mUSDC</button>` : `<button class="btn solid" style="margin-top:16px;width:100%;justify-content:center" id="conn">Connect wallet to trade</button>`}
-        </div>
+    main.innerHTML = `<div class="grid g12">
+      <div class="card c8"><div class="card-h"><span>${stateChip(q)}</span><span>Created ${new Date(q.createdTs * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span></div>
+        <h2 style="font-weight:600;font-size:clamp(26px,3vw,40px);letter-spacing:-0.045em;line-height:1.08;margin-top:16px;max-width:24ch">${esc(q.title)}</h2>
+        <div class="facts"><a class="chip" href="${ex(q.target.toBase58())}" target="_blank" rel="noopener">Reads ${O.short(q.target)}</a><span class="chip">Owner ${O.short(q.expectedOwner)}</span><span class="chip f">${q.kind === O.Kind.Lamports ? "Lamports" : `Bytes ${q.offset}–${q.offset + width - 1}`}</span><a class="chip" href="${ex(q.pmMarket.toBase58())}" target="_blank" rel="noopener">pm-AMM market</a></div></div>
+      <div class="card c4"><div class="card-h"><span>${q.settled ? "Result" : afterDeadline ? "Readings" : "Ends in"}</span><b>${new Date(q.endTs * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</b></div>
+        <div style="margin-top:18px">${q.settled ? `<div class="digits" style="color:${q.outcome === 1 ? "var(--blue)" : "var(--red)"}">${q.outcome === 1 ? "YES" : "NO"}</div>` : afterDeadline ? `<div class="digits">${q.obsCount}<small>of 3 recorded</small></div>` : `<div class="digits" id="cd"></div>`}</div>
+        <div class="dim" style="font-size:12px;margin-top:14px">Resolver PDA ${O.short(O.resolverPda(q.address))}. No wallet can resolve this market.</div></div>
+
+      <div class="card c8"><div class="card-h"><span>The fact, read live from devnet</span>${liveV !== null && !q.settled ? `<span class="chip ${yesNow ? "solid-y" : "solid-n"}">Settles ${yesNow ? "YES" : "NO"} right now</span>` : ""}</div>
+        <div class="num n-xl" style="margin-top:14px">${liveV !== null ? fmtU(liveV) : "Unreadable"}</div>
+        <div class="gauge"><div class="fill" style="width:${Math.min(100, (curN / scaleMax) * 100)}%"></div><div class="thr" style="left:${(thrN / scaleMax) * 100}%"><span>${O.CMP_SYMBOL[q.comparator]} ${fmt(q.threshold, units.decimals)}</span></div></div>
+        <canvas class="skyline" id="msky" style="height:110px"></canvas>
+        <div class="legend"><span><i style="background:var(--yellow)"></i>The watched field in the account's ${ti ? ti.data.length : 0} bytes</span><span>Opened at ${fmt(q.openingValue, units.decimals)}</span></div>
+        <div class="obs">${[0, 1, 2].map(i => i < q.obsCount
+          ? `<div class="done"><div class="faint" style="font-size:12px;font-weight:600">Reading ${i + 1}, slot ${q.obsSlots[i].toLocaleString()}</div><b>${fmt(q.obsValues[i], units.decimals)}</b><small>${new Date(q.obsTs[i] * 1000).toLocaleTimeString()}</small></div>`
+          : `<div><div class="faint" style="font-size:12px;font-weight:600">Reading ${i + 1}</div><b class="faint">—</b><small class="faint">${afterDeadline ? (i === q.obsCount ? "open now" : "waiting") : "after the deadline"}</small></div>`).join("")}</div>
+        ${q.settled ? `<div class="verdict ${q.outcome === 1 ? "y" : "n"}">Settled ${q.outcome === 1 ? "YES" : "NO"} at a median of ${fmt(q.finalValue, units.decimals)}</div>` : ""}
+        <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:16px">${action}</div></div>
+
+      <div class="card c4"><div class="card-h"><span>Price on the pm-AMM</span><span><b style="color:var(--blue)">YES ${y}¢</b>&nbsp;&nbsp;<b style="color:var(--red)">NO ${100 - y}¢</b></span></div>
+        ${U.ring(p)}
+        ${!q.settled && !afterDeadline ? `<div style="display:grid;gap:10px;margin-top:18px">
+          <label class="f">Amount <span class="h">mUSDC</span><input id="amt" type="number" min="1" value="${esc(amtVal)}"></label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><button class="btn yes" id="buyY">Buy YES</button><button class="btn no" id="buyN">Buy NO</button></div>
+          <p class="dim" style="font-size:12px">2% fee: half to the market creator, half to the $PREDICT DAO.</p></div>` : `<p class="dim" style="margin-top:16px;font-size:14px">Trading closed at the deadline.</p>`}
+        ${me ? `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:16px">
+            <div style="background:var(--card-2);border-radius:12px;padding:10px"><div class="faint" style="font-size:11px">YES</div><b>${fmt(yesBal, 6)}</b></div>
+            <div style="background:var(--card-2);border-radius:12px;padding:10px"><div class="faint" style="font-size:11px">NO</div><b>${fmt(noBal, 6)}</b></div>
+            <div style="background:var(--card-2);border-radius:12px;padding:10px"><div class="faint" style="font-size:11px">mUSDC</div><b>${fmt(usdc, 6)}</b></div></div>
+          <button class="btn sm" id="faucet" style="margin-top:12px;width:100%">Get test mUSDC</button>`
+        : `<button class="btn yel" style="margin-top:16px;width:100%" id="conn">Connect wallet to trade</button>`}
       </div>
-      <div class="obsrow">${[0, 1, 2].map(i => i < q.obsCount
-        ? `<div class="done"><div class="k"><span>Reading ${i + 1}</span><span>slot ${q.obsSlots[i].toLocaleString()}</span></div><b>${fmtU(q.obsValues[i])}</b><small>${new Date(q.obsTs[i] * 1000).toLocaleTimeString()}</small></div>`
-        : `<div><div class="k"><span>Reading ${i + 1}</span></div><b class="dim">—</b><small class="dim">${afterDeadline ? (i === q.obsCount ? "open now" : "waiting") : "after the deadline"}</small></div>`).join("")}</div>
-      ${q.settled ? `<div class="verdictbox ${q.outcome === 1 ? "y" : "n"}">Settled ${q.outcome === 1 ? "YES" : "NO"} at a median of ${fmtU(q.finalValue)}</div>` : ""}
-      <div class="field" style="grid-auto-flow:column;justify-content:start;align-items:center;gap:16px">${actions}</div>
-      <p class="dim" style="padding:18px var(--pad) 56px;font-size:13px">Question account <a href="${ex(q.address.toBase58())}" target="_blank" rel="noopener">${q.address.toBase58()}</a>. The pm-AMM market's authority is the resolver PDA, so no wallet can resolve it.</p>
     </div>`;
 
     stopAll();
     if (!q.settled && !afterDeadline) stops.push(U.countdown($("#cd"), q.endTs));
-    U.animateRings();
-    if (ti) {
-      const key = q.address.toBase58();
-      stops.push(U.skyline($("#msky") as HTMLCanvasElement, ti.data, q.kind === O.Kind.Lamports ? null : { offset: q.offset, width }, { max: 165, rows: 14, delay: lastSky === key ? -5000 : 200 }));
-      lastSky = key;
-    }
+    U.animateRings(main);
+    if (ti) stops.push(U.skyline($("#msky") as HTMLCanvasElement, ti.data, q.kind === O.Kind.Lamports ? null : { offset: q.offset, width }, { max: 165, rows: 12, delay: firstDraw ? 200 : -5000 }));
+    firstDraw = false;
     if (focused) ($("#" + focused) as HTMLInputElement | null)?.focus();
 
     const run = async (label: string, ixs: TransactionInstruction[][]) => {
@@ -648,36 +769,28 @@ async function viewMarket(addr: string) {
       run("Winnings claimed", [[createAssociatedTokenAccountIdempotentInstruction(me2, getAssociatedTokenAddressSync(COLLATERAL, me2), me2, COLLATERAL),
         O.claimWinningsIx(me2, q.pmMarket, m!, q.outcome === 1 ? yesBal : noBal)]]);
     });
-    $("#faucet")?.addEventListener("click", async () => {
-      try {
-        const r = await fetch("https://pm-amm-devnet.vercel.app/api/faucet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ wallet: W.pubkey()!.toBase58() }) });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(j.error || (r.status === 429 ? "The faucet allows one claim per hour. Try again later." : `Faucet error ${r.status}`));
-        toast("1,000 mUSDC sent to your wallet."); setTimeout(draw, 2500);
-      } catch (e: any) {
-        toast(`${esc(errText(e))} You can also claim at <a href="https://pm-amm-devnet.vercel.app" target="_blank" rel="noopener">pm-amm-devnet.vercel.app</a>.`, "err", 10000);
-      }
-    });
+    $("#faucet")?.addEventListener("click", () => faucet(() => draw()));
   };
-  try { await draw(); } catch (e) { app.innerHTML = `<div class="frame"><p class="empty">Couldn't load this market: ${esc(errText(e))}</p></div>`; }
-  clearInterval(pollTimer);
+  try { await draw(); } catch (e) { main.innerHTML = `<div class="card"><p class="empty">Couldn't load this market: ${esc(errText(e))}</p></div>`; }
   pollTimer = setInterval(() => { if (location.hash.startsWith("#/m/") && !document.querySelector("input:focus")) draw().catch(() => {}); }, 15000);
 }
 
 // ---------------------------------------------------------------------------
 function route() {
   clearInterval(pollTimer); stopAll();
-  const parts = location.hash.replace(/^#\/?/, "").split("/");
-  renderBar();
-  if (location.hash === "#markets") { if (!document.querySelector("#mlist")) viewHome(); setTimeout(() => document.querySelector("#markets")?.scrollIntoView({ behavior: "smooth" }), 60); return; }
-  window.scrollTo({ top: 0 });
+  document.querySelector(".wpick")?.remove();
+  const h = location.hash;
+  if (h && !h.startsWith("#/")) { // in-page anchors on the landing page
+    if (document.getElementById(h.slice(1))) { document.getElementById(h.slice(1))!.scrollIntoView({ behavior: "smooth" }); return; }
+    return viewLanding(h.slice(1));
+  }
+  const parts = h.replace(/^#\/?/, "").split("/");
+  if (parts[0] === "app") return viewDashboard();
+  if (parts[0] === "markets") return viewMarkets();
   if (parts[0] === "new") return viewNew();
-  if (parts[0] === "how") return viewHow();
   if (parts[0] === "m" && parts[1]) return viewMarket(parts[1]);
-  return viewHome();
+  if (parts[0] === "how") return viewLanding("how");
+  return viewLanding();
 }
 window.addEventListener("hashchange", route);
-route();
-W.restore();
-renderTicker([]);
-loadQuestions().then(renderTicker).catch(() => {});
+W.restore().finally(() => { route(); W.onChange(() => { if (!location.hash.match(/^#\/new/)) route(); }); });
