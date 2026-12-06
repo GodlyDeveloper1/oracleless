@@ -612,7 +612,7 @@ async function viewNew() {
         <div class="sentence" id="sent" style="margin-top:12px">Pick an account to build the question.</div>
         <div class="check" id="chk" style="margin-top:16px" hidden></div>
         <button class="btn yel" id="create" style="width:100%;margin-top:16px" disabled>Create market</button>
-        <p class="dim" style="font-size:12px;margin-top:10px">About 0.06 SOL in rent, mostly returned at settlement, plus your liquidity. One wallet prompt.</p>
+        <p class="dim" style="font-size:12px;margin-top:10px">About 0.06 SOL in rent, mostly returned at settlement, plus your liquidity. Two wallet approvals: create, then add liquidity.</p>
       </div>
     </div>
   </div>`;

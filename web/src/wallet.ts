@@ -8,6 +8,7 @@ type Provider = {
   disconnect?: () => Promise<void>;
   signTransaction: (t: Transaction) => Promise<Transaction>;
   signAllTransactions: (t: Transaction[]) => Promise<Transaction[]>;
+  signAndSendTransaction?: (t: Transaction, o?: any) => Promise<{ signature: string } | string>;
   on?: (e: string, f: (...a: any[]) => void) => void;
 };
 
@@ -84,19 +85,33 @@ export async function restore() {
   try { await p.connect({ onlyIfTrusted: true }); provider = p; emit(); } catch {}
 }
 
-/** Sign one or more transactions in a single wallet prompt and send them in order. */
+/**
+ * Send transactions in order. Wallets that support it (Phantom, Solflare, Backpack)
+ * sign and send through their own connection; we then watch for confirmation on ours.
+ * Each group is built with a fresh blockhash right before its prompt.
+ */
 export async function sendAll(conn: Connection, groups: TransactionInstruction[][], extraSigners: Keypair[][] = []): Promise<string[]> {
   if (!provider) throw new Error("Connect a wallet first.");
   const payer = pubkey()!;
-  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
-  const txs = groups.map((ixs, i) => {
-    const t = new Transaction({ feePayer: payer, blockhash, lastValidBlockHeight }).add(...ixs);
-    if (extraSigners[i]?.length) t.partialSign(...extraSigners[i]);
-    return t;
-  });
-  const signed = txs.length === 1 ? [await provider.signTransaction(txs[0])] : await provider.signAllTransactions(txs);
   const sigs: string[] = [];
-  for (const t of signed) sigs.push(await sendAndConfirm(conn, t));
+  for (let i = 0; i < groups.length; i++) {
+    // Finalized: every node and every wallet simulator already knows it.
+    const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("finalized");
+    const t = new Transaction({ feePayer: payer, blockhash, lastValidBlockHeight }).add(...groups[i]);
+    if (extraSigners[i]?.length) t.partialSign(...extraSigners[i]);
+    let sig: string;
+    if (provider.signAndSendTransaction) {
+      const r = await provider.signAndSendTransaction(t, { skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 5 });
+      sig = typeof r === "string" ? r : r.signature;
+      await waitFor(conn, sig, null);
+    } else {
+      const signed = await provider.signTransaction(t);
+      sig = await sendAndConfirm(conn, signed);
+    }
+    // A later step may be simulated against finalized state; let this one finalize first.
+    if (i < groups.length - 1) await waitFor(conn, sig, null, "finalized");
+    sigs.push(sig);
+  }
   return sigs;
 }
 
@@ -119,16 +134,23 @@ async function sendAndConfirm(conn: Connection, t: Transaction): Promise<string>
       throw e;
     }
   }
-  // Poll by signature: works whatever blockhash the wallet ended up using.
+  await waitFor(conn, sig, raw);
+  return sig;
+}
+
+/** Poll by signature until confirmed; resend raw bytes now and then if we have them. */
+async function waitFor(conn: Connection, sig: string, raw: Buffer | Uint8Array | null, level: "confirmed" | "finalized" = "confirmed") {
   const start = Date.now();
-  while (Date.now() - start < 75_000) {
-    const st = (await conn.getSignatureStatuses([sig])).value[0];
+  let lastResend = start;
+  while (Date.now() - start < 60_000) {
+    let st: any = null;
+    try { st = (await conn.getSignatureStatuses([sig], { searchTransactionHistory: false })).value[0]; } catch { /* RPC hiccup */ }
     if (st?.err) throw new Error(`Transaction failed: ${JSON.stringify(st.err)}`);
-    if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) return sig;
-    if (Date.now() - start > 8000 && (Date.now() - start) % 8000 < 1600) { try { await conn.sendRawTransaction(raw, { skipPreflight: true }); } catch { /* already landed or expired */ } }
+    if (st && (st.confirmationStatus === "finalized" || (level === "confirmed" && st.confirmationStatus === "confirmed"))) return;
+    if (raw && Date.now() - lastResend > 6000) { lastResend = Date.now(); try { await conn.sendRawTransaction(raw, { skipPreflight: true }); } catch { /* landed or expired */ } }
     await sleep(1500);
   }
-  throw new Error("The network didn't confirm the transaction in time. Check the market page; if nothing changed, try again.");
+  throw new Error("Devnet never saw this transaction. Make sure your wallet is on Solana Devnet (Phantom: Settings → Developer settings → Testnet mode → Solana Devnet), then try again.");
 }
 
 /** Raw access for the deploy page (signAllTransactions in batches). */
