@@ -3,7 +3,7 @@
 **One line:** Prediction markets that settle from Solana itself. No oracle, no vote, no dispute window.
 
 **Links**
-- Live app: LIVE_URL
+- Live app: https://oracleless.vercel.app
 - Repo: https://github.com/GodlyDeveloper1/oracleless
 - Demo video: VIDEO_URL
 - Program (devnet): `AveX9HGToPJz7RN6CwviKK8VMgSYu1mq5bCNrNXgwNjB`

@@ -30,6 +30,8 @@ Everything is an account with a known layout, and one instruction can read any o
 
 ## Deployments
 
+Live app: **https://oracleless.vercel.app**
+
 | | Devnet |
 |---|---|
 | Oracleless program | `AveX9HGToPJz7RN6CwviKK8VMgSYu1mq5bCNrNXgwNjB` |

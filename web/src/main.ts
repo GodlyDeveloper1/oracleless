@@ -9,7 +9,7 @@ import * as W from "./wallet";
 import * as U from "./ui";
 
 const DEVNET = new Connection(import.meta.env.VITE_DEVNET_RPC || "https://api.devnet.solana.com", "confirmed");
-const MAINNET = new Connection(import.meta.env.VITE_MAINNET_RPC || "https://api.mainnet-beta.solana.com", "confirmed");
+const MAINNET = new Connection(import.meta.env.VITE_MAINNET_RPC || "https://solana-rpc.publicnode.com", "confirmed");
 const COLLATERAL = import.meta.env.VITE_COLLATERAL ? new PublicKey(import.meta.env.VITE_COLLATERAL) : O.DEVNET_MUSDC;
 const SYSTEM = new PublicKey("11111111111111111111111111111111");
 const PM_MARKET_DISC = new Uint8Array([219, 190, 213, 55, 0, 227, 198, 154]);
