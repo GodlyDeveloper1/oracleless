@@ -8,7 +8,10 @@ import * as O from "./lib/oracleless";
 import * as W from "./wallet";
 import * as U from "./ui";
 
-const DEVNET = new Connection(import.meta.env.VITE_DEVNET_RPC || "https://api.devnet.solana.com", "confirmed");
+// Devnet RPC: your own (saved in this browser, e.g. by the deploy page) > build setting > public.
+const savedRpc = (() => { try { return localStorage.getItem("oracleless.rpc") || ""; } catch { return ""; } })();
+const DEVNET_URL = savedRpc || import.meta.env.VITE_DEVNET_RPC || "https://api.devnet.solana.com";
+const DEVNET = new Connection(DEVNET_URL, "confirmed");
 const MAINNET = new Connection(import.meta.env.VITE_MAINNET_RPC || "https://solana-rpc.publicnode.com", "confirmed");
 const COLLATERAL = import.meta.env.VITE_COLLATERAL ? new PublicKey(import.meta.env.VITE_COLLATERAL) : O.DEVNET_MUSDC;
 const SYSTEM = new PublicKey("11111111111111111111111111111111");
@@ -383,7 +386,8 @@ function shell(active: string, title: string, actions = "") {
   document.body.innerHTML = `<div class="app">
     <aside class="sidebar"><a class="logo" href="#/">${U.LOGO}Oracleless</a>
       ${nav.map(([k, l, h]) => `<a class="it${k === active ? " on" : ""}" href="${h === "#how-page" ? "#/how" : h}">${ICON[k]}${l}</a>`).join("")}
-      <div class="net-card"><b><i></i>Solana devnet</b>Trades settle on the $PREDICT pm-AMM in test mUSDC.</div>
+      <div class="net-card"><b><i></i>Solana devnet</b>Trades settle on the $PREDICT pm-AMM in test mUSDC.
+        <button id="rpcBtn" style="display:block;margin-top:10px;font-size:12px;font-weight:600;color:var(--yellow)">${savedRpc ? "Using your RPC · change" : "Use your own RPC"}</button></div>
     </aside>
     <div>
       <header class="topbar"><h1>${title}</h1><div class="right">${actions}${walletPill()}</div></header>
@@ -392,6 +396,12 @@ function shell(active: string, title: string, actions = "") {
     </div>
   </div>`;
   bindWallet();
+  $("#rpcBtn")?.addEventListener("click", () => {
+    const v = window.prompt("Devnet RPC URL (for example your Helius devnet URL). Leave empty to use the public one.", savedRpc);
+    if (v === null) return;
+    try { localStorage.setItem("oracleless.rpc", v.trim()); } catch {}
+    location.reload();
+  });
   window.scrollTo({ top: 0 });
   return $("#app");
 }

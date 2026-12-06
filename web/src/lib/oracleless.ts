@@ -380,6 +380,8 @@ export function swapIxs(owner: PublicKey, market: PublicKey, m: PmMarket, dir: S
   const isAuthority = m.authority.equals(owner);
   return [
     ComputeBudgetProgram.setComputeUnitLimit({ units: 1_000_000 }),
+    // pm-AMM pays half of each fee to the DAO's token account; make sure it exists.
+    createAssociatedTokenAccountIdempotentInstruction(owner, getAssociatedTokenAddressSync(mint, PROTOCOL_DAO, true), PROTOCOL_DAO, mint),
     createAssociatedTokenAccountIdempotentInstruction(owner, userYes, owner, m.yesMint),
     createAssociatedTokenAccountIdempotentInstruction(owner, userNo, owner, m.noMint),
     new TransactionInstruction({
