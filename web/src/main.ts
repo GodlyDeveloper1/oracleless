@@ -82,9 +82,9 @@ const TEMPLATES: Template[] = [
     unit: async (i, c) => ({ decimals: await mintDecimals(c, new PublicKey(i.data.subarray(0, 32))), unit: "tokens" }), noun: "token balance" },
   { id: "supply", name: "Mint supply", hint: "Total supply of an SPL token", owner: TOKEN_PROGRAM_ID, kind: O.Kind.U64, offset: 36, minLen: 82,
     unit: async i => ({ decimals: i.data[44], unit: "tokens" }), noun: "supply" },
-  { id: "supply22", name: "Token-2022 supply", hint: "Supply of a Token-2022 mint", owner: TOKEN_2022_PROGRAM_ID, kind: O.Kind.U64, offset: 36, minLen: 82,
+  { id: "supply22", name: "Token Extensions supply", hint: "Supply of a newer Token Extensions mint (PYUSD-style)", owner: TOKEN_2022_PROGRAM_ID, kind: O.Kind.U64, offset: 36, minLen: 82,
     unit: async i => ({ decimals: i.data[44], unit: "tokens" }), noun: "supply" },
-  { id: "sol", name: "SOL balance", hint: "Lamports held by any account", kind: O.Kind.Lamports, offset: 0, minLen: 0,
+  { id: "sol", name: "SOL balance", hint: "Lamports in any account. A wallet owner can move their own, so use it for demos", kind: O.Kind.Lamports, offset: 0, minLen: 0,
     unit: async () => ({ decimals: 9, unit: "SOL" }), noun: "SOL balance" },
   { id: "pm", name: "Another pm-AMM market", hint: "Settle on how a pm-AMM market resolved (1 = YES, 2 = NO)", owner: O.PM_AMM_ID, kind: O.Kind.U8, offset: 313, minLen: 314, disc: PM_MARKET_DISC,
     unit: async () => ({ decimals: 0, unit: "" }), noun: "winning side" },
@@ -99,6 +99,66 @@ function guessUnits(q: { expectedOwner: PublicKey; kind: O.Kind; offset: number 
   if (tokenish && q.offset === 64 && info) return mintDecimals(conn, new PublicKey(info.data.subarray(0, 32))).then(d => ({ decimals: d, unit: "tokens" }));
   return Promise.resolve({ decimals: 0, unit: "" });
 }
+
+// ---------------------------------------------------------------------------
+// Who can move this number?
+// ---------------------------------------------------------------------------
+const UPGRADEABLE = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
+interface Control { level: "one" | "program" | "none"; title: string; body: string }
+const KNOWN: Record<string, string> = {
+  [O.PM_AMM_ID.toBase58()]: "the $PREDICT pm-AMM", [TOKEN_PROGRAM_ID.toBase58()]: "the SPL Token program",
+  [TOKEN_2022_PROGRAM_ID.toBase58()]: "the Token Extensions program", [O.ORACLELESS_ID.toBase58()]: "Oracleless",
+};
+const progName = (p: PublicKey) => KNOWN[p.toBase58()] ?? `program ${O.short(p)}`;
+async function controlOf(conn: Connection, target: PublicKey, info: AccountInfo<Buffer>, kind: O.Kind, offset: number): Promise<Control> {
+  const owner = info.owner; const d = info.data;
+  const tokenish = owner.equals(TOKEN_PROGRAM_ID) || owner.equals(TOKEN_2022_PROGRAM_ID);
+  const keyKind = async (k: PublicKey) => { const i = await conn.getAccountInfo(k); return !i || i.owner.equals(SYSTEM) ? { one: true, prog: SYSTEM } : { one: false, prog: i.owner }; };
+  if (owner.equals(SYSTEM)) return { level: "one", title: "One key controls this number",
+    body: `This is an ordinary wallet. Anyone can send SOL in, but only its owner can take SOL out, so the owner can steer the result. Good for a demo, not for real money.` };
+  if (tokenish && kind !== O.Kind.Lamports && offset === 36 && d.length >= 82) {
+    if (d.readUInt32LE(0) === 0) return { level: "none", title: "Nobody can mint more",
+      body: "The mint authority is gone. Supply can only fall, and only when holders burn their own tokens." };
+    const a = new PublicKey(d.subarray(4, 36)); const k = await keyKind(a);
+    return k.one ? { level: "one", title: "One key can mint new supply",
+      body: `${O.short(a)} can mint at any time. Bet only if that key's holder isn't trading this market.` }
+      : { level: "program", title: "Minting follows program rules", body: `New supply is created only through ${progName(k.prog)}, not by a person.` };
+  }
+  if (tokenish && kind !== O.Kind.Lamports && offset === 64 && d.length >= 165) {
+    const a = new PublicKey(d.subarray(32, 64)); const k = await keyKind(a);
+    if (k.one) return { level: "one", title: "One wallet controls this balance",
+      body: `${O.short(a)} can move these tokens out whenever it likes. Anyone can send tokens in.` };
+    if (k.prog.equals(O.PM_AMM_ID)) return { level: "program", title: "A $PREDICT market vault",
+      body: "Held by a pm-AMM market. It moves only when traders buy, add liquidity or claim. Pushing it means locking real money until every reading is taken." };
+    return { level: "program", title: "Held by a program", body: `These tokens move only by the rules of ${progName(k.prog)}.` };
+  }
+  if (owner.equals(O.PM_AMM_ID) && d.length >= 40) {
+    const a = new PublicKey(d.subarray(8, 40));
+    return { level: "one", title: "Its result is set by one authority",
+      body: `This pm-AMM market is resolved by ${O.short(a)}. Oracleless reads that result faithfully, but trusts whoever resolved it. Markets made by Oracleless have no such key.` };
+  }
+  let up = "";
+  try { const pi = await conn.getAccountInfo(owner); if (pi?.owner.equals(UPGRADEABLE)) { const pd = await conn.getAccountInfo(new PublicKey(pi.data.subarray(4, 36))); if (pd && pd.data[12] === 1) up = ` That program can still be upgraded by ${O.short(new PublicKey(pd.data.subarray(13, 45)))}.`; } } catch { /* ignore */ }
+  return { level: "program", title: "Only a program can change it", body: `${progName(owner)} owns this account, so the number moves only by its rules.${up}` };
+}
+function controlHTML(c: Control | null) {
+  if (!c) return "";
+  return `<div class="ctl ${c.level}"><div class="ctl-h"><i></i>Who can move this number?</div><b>${c.title}</b><p>${c.body}</p></div>`;
+}
+
+// Real devnet accounts worth betting on. Deadline: 12 Dec 2026, 12:00 UTC.
+const FEATURE_END = Date.UTC(2026, 11, 12, 12, 0) / 1000;
+const FEATURED = [
+  { tpl: "balance", addr: "FAWLrMqBneTLu6CMWxccXPdVcuNRymANCYwUcP6sEKzK", cmp: O.Cmp.Gte, thr: "20000", label: "Biggest $PREDICT vault",
+    q: "Will the biggest $PREDICT market vault still hold 20,000 USDC on 12 Dec?", note: "Deposits in the largest of 11,000+ pm-AMM markets on devnet" },
+  { tpl: "supply", addr: "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ", cmp: O.Cmp.Gt, thr: "8000000", label: "$PREDICT test USDC supply",
+    q: "Will $PREDICT's test USDC supply pass 8M by 12 Dec?", note: "Grows as hackathon builders mint from the faucet" },
+  { tpl: "supply", addr: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", cmp: O.Cmp.Lt, thr: "18000000000000", label: "Circle devnet USDC supply",
+    q: "Will burns take devnet USDC supply under 18 trillion by 12 Dec?", note: "Circle mints and burns it; no trader controls it" },
+  { tpl: "pm", addr: "9kXFdV73gmoKtwhHCDXAwSMAJMtkNjvCYrSkJs1bNpwv", cmp: O.Cmp.Eq, thr: "1", label: "Biggest $PREDICT market's outcome",
+    q: "Will the biggest $PREDICT market resolve YES?", note: "Settles on another market's result, which its creator resolves" },
+];
+const featuredHref = (f: typeof FEATURED[number]) => `#/new/${f.tpl}?a=${f.addr}&c=${f.cmp}&t=${f.thr}&e=${FEATURE_END}&q=${encodeURIComponent(f.q)}`;
 
 // ---------------------------------------------------------------------------
 // UI chrome
@@ -242,18 +302,16 @@ async function viewLanding(scrollTo?: string) {
     wsj: "https://financemagnates.com/fintech/polymarkets-arbitration-model-faces-conflict-of-interest-questions",
   };
   const USES = [
-    { tpl: "balance", who: "DAOs and treasuries", q: "Will the treasury still hold 2M USDC on 1 March?", how: "Reads the treasury's token account" },
-    { tpl: "balance", who: "DeFi protocols", q: "Will the vault pass $50M deposited by the end of Q1?", how: "Reads the vault's token account" },
-    { tpl: "supply", who: "Token launches", q: "Will the burn take supply under 900M by launch day?", how: "Reads the mint's total supply" },
-    { tpl: "sol", who: "Wallet watchers", q: "Will this wallet hold more than 10,000 SOL on Friday?", how: "Reads the account's lamports" },
-    { tpl: "pm", who: "Traders", q: "Will that other market resolve YES?", how: "Reads another pm-AMM market's outcome" },
-    { tpl: "custom", who: "Builders", q: "Any number stored in any account", how: "Pick the bytes yourself" },
+    { who: "DeFi protocols", q: "Will this vault pass $50M deposited by the end of Q1?", how: "Reads the vault's token account" },
+    { who: "Token launches", q: "Will the burn take supply under 900M by launch day?", how: "Reads the mint's total supply" },
+    { who: "DAOs", q: "Will this proposal pass?", how: "Reads the vote tally in the proposal account" },
+    { who: "Liquid staking", q: "Will JitoSOL supply be above 14M on 31 Dec?", how: "Reads the stake pool's mint" },
   ];
   document.body.innerHTML = `
   <div class="ticker" id="ticker" aria-hidden="true"></div>
   <header class="lnav"><div class="in">
     <a class="logo" href="#/">${U.LOGO}Oracleless</a>
-    <nav><a href="#problem">The problem</a><a href="#how">How it works</a><a href="#uses">What you can ask</a><a href="#/markets">Markets</a></nav>
+    <nav><a href="#problem">The problem</a><a href="#case">Why it matters</a><a href="#how">How it works</a><a href="#uses">What you can ask</a><a href="#/markets">Markets</a></nav>
     <div class="right"><a class="btn sm" href="#/app">Launch app</a>${walletPill()}</div>
   </div></header>
   <main>
@@ -320,6 +378,17 @@ async function viewLanding(scrollTo?: string) {
       </div>
     </section>
 
+    <section class="wrap sec" id="case">
+      <div class="sec-h reveal"><span class="kick">Why it matters</span><h2>Remove resolution, don't just speed it up.</h2><p>For every question whose answer is already stored on Solana, there is nothing left to vote on.</p></div>
+      <div class="grid g12 case2">
+        <div class="card c6 reveal k-y"><h3>Nobody can overrule it</h3><p>Three readings, a median, a settle call. About 20 seconds and a fraction of a cent. No proposer, no bond, no dispute window, and no key that can change the answer.</p></div>
+        <div class="card c6 reveal k-b"><h3>It plugs into a live protocol</h3><p>The $PREDICT pm-AMM lists centralized resolution as its first known risk. Oracleless fixes that through the pm-AMM's existing authority field: the authority becomes a program address, and the pm-AMM itself doesn't change.</p></div>
+        <div class="card c4 reveal"><h3>Why Solana</h3><p>Every fact is an account with a known layout. Slots are 400ms and fees are tiny, so reading the chain three times costs almost nothing.</p></div>
+        <div class="card c4 reveal"><h3>Who uses it first</h3><p>Crypto-native traders and teams betting on numbers they already watch: vault deposits, token burns, DAO votes, staking supply.</p></div>
+        <div class="card c4 reveal k-r"><h3>The honest rule</h3><p>Oracleless proves the reading is true. It can't make an account's owner honest, so every market shows who can move its number. Pick facts no single bettor controls.</p></div>
+      </div>
+    </section>
+
     <section class="wrap sec" id="how">
       <div class="sec-h reveal"><span class="kick">How it works</span><h2>The answer is already on chain.</h2><p>Vault deposits, token supply and treasury balances are numbers in Solana accounts. Nobody needs to report them. They only need to be read at the right time.</p></div>
       <div class="grid g12">
@@ -330,10 +399,11 @@ async function viewLanding(scrollTo?: string) {
     </section>
 
     <section class="wrap sec" id="uses">
-      <div class="sec-h reveal"><span class="kick">What you can ask</span><h2>If it's in an account, it's a market.</h2><p>Pick one to open the builder with that template ready.</p></div>
-      <div class="grid g12">${USES.map(u => `
-        <a class="card c4 use reveal" href="#/new/${u.tpl}"><div class="card-h"><span>${u.who}</span></div><h3>${u.q}</h3><p>${u.how}</p><span class="go">Create this market</span></a>`).join("")}
+      <div class="sec-h reveal"><span class="kick">What you can ask</span><h2>If it's in an account, it's a market.</h2><p>These accounts are live on devnet and no trader controls them. Pick one and the builder fills itself in.</p></div>
+      <div class="grid g12">${FEATURED.map((f, i) => `
+        <a class="card c6 use live reveal" href="${featuredHref(f)}"><div class="card-h"><span>${f.label}</span><span class="chip" id="fv${i}">reading…</span></div><h3>${esc(f.q)}</h3><p>${f.note}</p><span class="go">Create this market</span></a>`).join("")}
       </div>
+      <div class="ideas reveal"><span class="dim">The same markets on mainnet:</span>${USES.map(u => `<div class="idea"><small>${u.who}</small><b>${u.q}</b><span>${u.how}</span></div>`).join("")}</div>
       <div class="cta-band reveal"><h2>Open a market the chain will settle.</h2>
         <div><p>Connect a wallet on devnet. Creating a market costs about 0.06 SOL in rent, most of it returned when it settles.</p><button class="btn" style="margin-top:18px" id="bandConnect">${W.pubkey() ? "Open your dashboard" : "Connect wallet"}</button></div></div>
       <p class="dim" style="text-align:center;margin-top:28px;font-size:13px">Oracleless is for facts that live on Solana. Elections and sports still need an oracle.</p>
@@ -391,6 +461,16 @@ async function viewLanding(scrollTo?: string) {
   });
 
   loadQuestions().then(renderTicker).catch(() => renderTicker([]));
+  DEVNET.getMultipleAccountsInfo(FEATURED.map(f => new PublicKey(f.addr))).then(async infos => {
+    for (let i = 0; i < FEATURED.length; i++) {
+      const f = FEATURED[i], inf = infos[i] as AccountInfo<Buffer> | null, el = document.getElementById(`fv${i}`);
+      if (!inf || !el) continue;
+      const t = TEMPLATES.find(x => x.id === f.tpl)!;
+      if (f.tpl === "pm") { const side = inf.data[t.offset]; el.textContent = side === 1 ? "Resolved YES" : side === 2 ? "Resolved NO" : "Not resolved yet"; continue; }
+      const u = await t.unit(inf, DEVNET).catch(() => ({ decimals: 0, unit: "" }));
+      el.textContent = `Now ${fmt(inf.data.readBigUInt64LE(t.offset), u.decimals, 0)}`;
+    }
+  }).catch(() => {});
 }
 
 function renderTicker(rows: Row[]) {
@@ -568,18 +648,23 @@ async function viewMarkets() {
 // ---------------------------------------------------------------------------
 async function viewNew() {
   const main = shell("new", "Create market");
-  const want = location.hash.split("/")[2];
+  const [path, qs = ""] = location.hash.split("?");
+  const want = path.split("/")[2];
+  const pre = new URLSearchParams(qs);
   let tpl = TEMPLATES.find(t => t.id === want) ?? TEMPLATES[1];
   let info: AccountInfo<Buffer> | null = null;
   let units = { decimals: 0, unit: "" };
   let cmp: O.Cmp = O.Cmp.Gte;
   let customOffset = 0, customKind = O.Kind.U64;
   let skyKey = "";
-  const defaultEnd = new Date(Date.now() + 3 * 86400e3);
+  if (pre.get("c")) cmp = Number(pre.get("c"));
+  const defaultEnd = pre.get("e") ? new Date(Number(pre.get("e")) * 1000) : new Date(Date.now() + 3 * 86400e3);
   const localIso = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
   main.innerHTML = `<div class="grid g12">
     <div class="card c7" style="display:grid;gap:22px;align-content:start">
+      <div><div class="card-h"><span><b>Start from a real account</b></span><span class="dim" style="font-size:12px">Live on devnet, not controlled by a trader</span></div>
+        <div class="feats">${FEATURED.map(f => `<a class="feat" href="${featuredHref(f)}"><b>${f.label}</b><small>${f.note}</small></a>`).join("")}</div></div>
       <div><div class="card-h"><span><b>1. What should the market read?</b></span></div><div class="tpls" id="tpls"></div></div>
       <label class="f">2. Account address <span class="h">Any devnet account. The program checks its owner and layout before the market opens.</span>
         <input id="addr" placeholder="e.g. 3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ" spellcheck="false" autocomplete="off"></label>
@@ -607,6 +692,7 @@ async function viewNew() {
         <canvas class="skyline" id="nsky" style="height:110px;margin-top:16px"></canvas>
         <div class="bytes" id="nstrip"></div>
       </div>
+      <div id="nctl"></div>
       <div class="card">
         <div class="card-h"><span>Preview</span><span id="nowv"></span></div>
         <div class="sentence" id="sent" style="margin-top:12px">Pick an account to build the question.</div>
@@ -682,6 +768,8 @@ async function viewNew() {
       if (tpl.id === "custom" && !($("#cowner") as HTMLInputElement).value) ($("#cowner") as HTMLInputElement).value = info.owner.toBase58();
       units = tpl.id === "custom" ? { decimals: 0, unit: "" } : await tpl.unit(info, DEVNET).catch(() => ({ decimals: 0, unit: "" }));
       skyKey = ""; update();
+      $("#nctl").innerHTML = "";
+      const sp = spec(); if (sp) controlOf(DEVNET, pk, info, sp.kind, sp.offset).then(c => { $("#nctl").innerHTML = controlHTML(c); }).catch(() => {});
     } catch (e) { toast(errText(e), "err"); }
   }
   ($("#addr") as HTMLInputElement).addEventListener("change", load);
@@ -690,6 +778,12 @@ async function viewNew() {
   $("#coff").addEventListener("input", e => { customOffset = Number((e.target as HTMLInputElement).value) || 0; update(); });
   $("#ckind").addEventListener("change", e => { customKind = Number((e.target as HTMLSelectElement).value); update(); });
   $("#cowner").addEventListener("change", update);
+  if (pre.get("a")) {
+    ($("#addr") as HTMLInputElement).value = pre.get("a")!;
+    if (pre.get("t")) ($("#thr") as HTMLInputElement).value = pre.get("t")!;
+    if (pre.get("q")) { ($("#title") as HTMLInputElement).value = pre.get("q")!; titleEdited = true; }
+    load();
+  }
 
   $("#create").onclick = async () => {
     const btn = $("#create") as HTMLButtonElement;
@@ -724,6 +818,7 @@ async function viewMarket(addr: string) {
   let qpk: PublicKey; try { qpk = new PublicKey(addr); } catch { main.innerHTML = `<div class="card"><p class="empty">That market address isn't valid. <a href="#/markets">See all markets</a></p></div>`; return; }
   main.innerHTML = `<div class="card"><p class="dim">Loading market…</p></div>`;
   let firstDraw = true;
+  let ctlCache: Control | null = null;
 
   const draw = async () => {
     const qi = await DEVNET.getAccountInfo(qpk);
@@ -732,6 +827,7 @@ async function viewMarket(addr: string) {
     const [mi, ti] = await DEVNET.getMultipleAccountsInfo([q.pmMarket, q.target]);
     const m = mi ? O.decodePmMarket(mi.data as Buffer) : null;
     const units = await guessUnits(q, ti as AccountInfo<Buffer> | null, DEVNET);
+    if (!ctlCache && ti) ctlCache = await controlOf(DEVNET, q.target, ti as AccountInfo<Buffer>, q.kind, q.offset).catch(() => null);
     const live = O.readValue(ti as AccountInfo<Buffer> | null, { ...q, discriminator: q.checkDiscriminator ? q.discriminator : undefined });
     const p = m ? O.yesPrice(m) : 0.5;
     const me = W.pubkey();
@@ -763,7 +859,8 @@ async function viewMarket(addr: string) {
         <div class="facts"><a class="chip" href="${ex(q.target.toBase58())}" target="_blank" rel="noopener">Reads ${O.short(q.target)}</a><span class="chip">Owner ${O.short(q.expectedOwner)}</span><span class="chip f">${q.kind === O.Kind.Lamports ? "Lamports" : `Bytes ${q.offset}–${q.offset + width - 1}`}</span><a class="chip" href="${ex(q.pmMarket.toBase58())}" target="_blank" rel="noopener">pm-AMM market</a></div></div>
       <div class="card c4"><div class="card-h"><span>${q.settled ? "Result" : afterDeadline ? "Readings" : "Ends in"}</span><b>${new Date(q.endTs * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</b></div>
         <div style="margin-top:18px">${q.settled ? `<div class="digits" style="color:${q.outcome === 1 ? "var(--blue)" : "var(--red)"}">${q.outcome === 1 ? "YES" : "NO"}</div>` : afterDeadline ? `<div class="digits">${q.obsCount}<small>of 3 recorded</small></div>` : `<div class="digits" id="cd"></div>`}</div>
-        <div class="dim" style="font-size:12px;margin-top:14px">Resolver PDA ${O.short(O.resolverPda(q.address))}. No wallet can resolve this market.</div></div>
+        <div class="dim" style="font-size:12px;margin-top:14px">Resolver PDA ${O.short(O.resolverPda(q.address))}. No wallet can resolve this market.</div>
+        <div id="mctl" style="margin-top:14px">${controlHTML(ctlCache)}</div></div>
 
       <div class="card c8"><div class="card-h"><span>The fact, read live from devnet</span>${liveV !== null && !q.settled ? `<span class="chip ${yesNow ? "solid-y" : "solid-n"}">Settles ${yesNow ? "YES" : "NO"} right now</span>` : ""}</div>
         <div class="num n-xl" style="margin-top:14px">${liveV !== null ? fmtU(liveV) : "Unreadable"}</div>

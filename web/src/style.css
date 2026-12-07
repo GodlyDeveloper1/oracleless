@@ -341,3 +341,46 @@ pre.log { border-radius: var(--r-sm); background: var(--card-2); padding: 14px; 
 .hero2 .shot-wrap { margin-top: 40px; }
 @media (max-width: 980px) { .hero2 { grid-template-columns: 1fr; } }
 @media (max-width: 560px) { .ps-stats { grid-template-columns: 1fr 1fr 1fr; } .ps-stats b { font-size: 14px; } .ps p { font-size: 13px; } }
+
+/* who can move this number */
+.ctl { border-radius: 16px; padding: 16px 18px; border: 1px solid var(--line-2); background: var(--card-2); }
+.ctl-h { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--dim); margin-bottom: 8px; }
+.ctl-h i { width: 10px; height: 10px; border-radius: 50%; background: var(--yellow); }
+.ctl b { display: block; font-size: 16px; letter-spacing: -0.02em; }
+.ctl p { color: var(--dim); font-size: 13px; margin-top: 6px; line-height: 1.5; }
+.ctl.one { border-color: var(--red); background: rgba(255, 46, 46, .08); }
+.ctl.one .ctl-h i { background: var(--red); animation: ctlpulse 1.6s ease-in-out infinite; }
+.ctl.program { border-color: var(--blue); background: rgba(47, 91, 255, .08); }
+.ctl.program .ctl-h i { background: var(--blue); }
+.ctl.none { border-color: var(--yellow); background: rgba(255, 212, 0, .07); }
+@keyframes ctlpulse { 50% { transform: scale(1.5); opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .ctl.one .ctl-h i { animation: none; } }
+
+/* featured accounts in the builder */
+.feats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 10px; }
+.feat { border-radius: 14px; border: 1px solid var(--blue); background: rgba(47, 91, 255, .1); padding: 13px 15px; transition: background .15s, color .15s; }
+.feat b { font-size: 14px; }
+.feat small { display: block; font-size: 12px; color: var(--dim); margin-top: 4px; }
+.feat:hover { background: var(--blue); }
+.feat:hover small { color: #fff; }
+@media (max-width: 640px) { .feats { grid-template-columns: 1fr; } }
+
+/* why it matters */
+.case2 .card h3 { font-size: 21px; font-weight: 700; letter-spacing: -0.03em; }
+.case2 .card p { color: var(--dim); font-size: 15px; margin-top: 10px; line-height: 1.55; }
+.case2 .k-y { background: var(--yellow); border-color: var(--yellow); color: #000; }
+.case2 .k-b { background: var(--blue); border-color: var(--blue); }
+.case2 .k-y p { color: rgba(0, 0, 0, .72); }
+.case2 .k-b p { color: rgba(255, 255, 255, .85); }
+.case2 .k-r { border-color: var(--red); }
+
+/* live featured cards + mainnet ideas */
+.use.live .chip { font-variant-numeric: tabular-nums; }
+.ideas { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 22px; align-items: start; }
+.ideas > .dim { grid-column: 1 / -1; font-size: 13px; font-weight: 600; }
+.idea { border-top: 3px solid var(--line-2); padding-top: 12px; }
+.idea:nth-child(2) { border-color: var(--yellow); } .idea:nth-child(3) { border-color: var(--blue); } .idea:nth-child(4) { border-color: var(--red); } .idea:nth-child(5) { border-color: #fff; }
+.idea small { display: block; font-size: 12px; color: var(--faint); font-weight: 600; }
+.idea b { display: block; font-size: 15px; margin: 6px 0 4px; letter-spacing: -0.02em; }
+.idea span { font-size: 13px; color: var(--dim); }
+@media (max-width: 900px) { .ideas { grid-template-columns: 1fr 1fr; } }
