@@ -34,7 +34,8 @@ Everything is an account with a known layout, and one instruction can read any o
 |---|---|
 | Oracleless program | `AveX9HGToPJz7RN6CwviKK8VMgSYu1mq5bCNrNXgwNjB` |
 | pm-AMM program | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
-| Collateral | pm-AMM mock USDC `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
+| Collateral | devnet SOL (wrapped automatically) |
+| Demo video | https://youtu.be/pUWQSljNM68 |
 
 ## Repository
 
