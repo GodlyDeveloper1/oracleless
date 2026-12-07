@@ -238,14 +238,21 @@ function bindWallet() {
 // ---------------------------------------------------------------------------
 // Data
 // ---------------------------------------------------------------------------
-type Row = { q: O.QuestionState; m: O.PmMarket | null };
+type Row = { q: O.QuestionState; m: O.PmMarket | null; u?: { decimals: number; unit: string }; c?: Control | null };
 async function loadQuestions(): Promise<Row[]> {
   const accs = await DEVNET.getProgramAccounts(O.ORACLELESS_ID, {
     filters: [{ dataSize: O.QUESTION_SIZE }, { memcmp: { offset: 0, bytes: bs58.encode(O.QUESTION_DISCRIMINATOR) } }],
   });
   const qs = accs.map(a => O.decodeQuestion(a.pubkey, a.account.data as Buffer));
   const ms = qs.length ? await DEVNET.getMultipleAccountsInfo(qs.map(q => q.pmMarket)) : [];
-  return qs.map((q, i) => ({ q, m: ms[i] ? O.decodePmMarket(ms[i]!.data as Buffer) : null }))
+  const ts = qs.length ? await DEVNET.getMultipleAccountsInfo(qs.map(q => q.target)) : [];
+  const extra = await Promise.all(qs.map(async (q, i) => {
+    const ti = ts[i] as AccountInfo<Buffer> | null;
+    const u = await guessUnits(q, ti, DEVNET).catch(() => ({ decimals: 0, unit: "" }));
+    const c = ti ? await controlOf(DEVNET, q.target, ti, q.kind, q.offset).catch(() => null) : null;
+    return { u, c };
+  }));
+  return qs.map((q, i) => ({ q, m: ms[i] ? O.decodePmMarket(ms[i]!.data as Buffer) : null, ...extra[i] }))
     .sort((a, b) => Number(a.q.settled) - Number(b.q.settled) || a.q.endTs - b.q.endTs);
 }
 async function balances(accts: PublicKey[]): Promise<bigint[]> {
@@ -283,8 +290,8 @@ function oddbar(p: number) {
 }
 function marketsTable(rows: Row[], empty: string) {
   if (!rows.length) return `<div class="empty">${empty}</div>`;
-  return `<div class="tblwrap"><table class="tbl"><thead><tr><th>Market</th><th>YES price</th><th>Reads</th><th>Status</th></tr></thead><tbody>${rows.map(({ q, m }) => `
-    <tr class="link" data-href="#/m/${q.address.toBase58()}"><td><div class="q">${esc(q.title)}</div><div class="sub">Opened at ${q.openingValue.toLocaleString("en-US")}, threshold ${O.CMP_SYMBOL[q.comparator]} ${q.threshold.toLocaleString("en-US")}</div></td>
+  return `<div class="tblwrap"><table class="tbl"><thead><tr><th>Market</th><th>YES price</th><th>Reads</th><th>Status</th></tr></thead><tbody>${rows.map(({ q, m, u, c }) => `
+    <tr class="link" data-href="#/m/${q.address.toBase58()}"><td><div class="q">${esc(q.title)}</div><div class="sub">Opened at ${fmt(q.openingValue, u?.decimals ?? 0)}, YES if ${O.CMP_SYMBOL[q.comparator]} ${fmt(q.threshold, u?.decimals ?? 0)} ${u?.unit ?? ""}${c ? ` <span class="ctlchip ${c.level}">${c.level === "one" ? "One key can move it" : c.level === "none" ? "Nobody can mint" : "Program rules only"}</span>` : ""}</div></td>
     <td>${oddbar(m ? O.yesPrice(m) : .5)}</td><td><span class="chip">${O.short(q.target)}</span></td><td>${stateChip(q)}</td></tr>`).join("")}</tbody></table></div>`;
 }
 function bindRows(root: ParentNode = document) {

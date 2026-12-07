@@ -384,3 +384,6 @@ pre.log { border-radius: var(--r-sm); background: var(--card-2); padding: 14px; 
 .idea b { display: block; font-size: 15px; margin: 6px 0 4px; letter-spacing: -0.02em; }
 .idea span { font-size: 13px; color: var(--dim); }
 @media (max-width: 900px) { .ideas { grid-template-columns: 1fr 1fr; } }
+.ctlchip { display: inline-block; margin-left: 8px; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--blue); color: #fff; background: rgba(47, 91, 255, .15); }
+.ctlchip.one { border-color: var(--red); background: rgba(255, 46, 46, .15); }
+.ctlchip.none { border-color: var(--yellow); background: rgba(255, 212, 0, .12); }
