@@ -394,7 +394,7 @@ async function viewLanding(scrollTo?: string) {
       <div class="grid g12">
         <div class="card c4 step reveal"><div class="n">1</div><h3>Point at the answer</h3><p>Name the account, the program that must own it and the bytes that hold the number. The program reads it at creation, so a market can't point at something it can't read.</p></div>
         <div class="card c4 step reveal"><div class="n">2</div><h3>Trade on the pm-AMM</h3><p>YES and NO trade on the $PREDICT pm-AMM. Its resolution authority is an Oracleless program address, so no person holds the key.</p></div>
-        <div class="card c4 step reveal"><div class="n">3</div><h3>Anyone settles it</h3><p>After the deadline anyone records three readings at least 20 slots apart. The median decides, so a value held for one slot can't win.</p></div>
+        <div class="card c4 step reveal"><div class="n">3</div><h3>Anyone settles it</h3><p>After the deadline anyone can record three readings at least 20 slots apart, and an open-source settler bot does it automatically within minutes. The median decides, so a value held for one slot can't win.</p></div>
       </div>
     </section>
 
@@ -849,7 +849,7 @@ async function viewMarket(addr: string) {
 
     const action = q.settled
       ? (me && m && (q.outcome === 1 ? yesBal : noBal) > 0n ? `<button class="btn ${q.outcome === 1 ? "yes" : "no"}" id="claim">Claim ${fmt(q.outcome === 1 ? yesBal : noBal, CDEC, 4)} ${CSYM}</button>` : `<span class="dim">Winners redeem 1 ${CSYM} per winning token.</span>`)
-      : !afterDeadline ? `<span class="dim">Readings open at the deadline.</span>`
+      : !afterDeadline ? `<span class="dim">Readings open at the deadline. A settler bot takes them within minutes, and anyone else can too.</span>`
       : q.obsCount < 3 ? `<button class="btn yel" id="observe" ${nextIn > 0 ? "disabled" : ""}>${nextIn > 0 ? `Next reading in about ${nextIn} slots` : `Record reading ${q.obsCount + 1} of 3`}</button><span class="dim" style="font-size:13px">Anyone can do this for one transaction fee.</span>`
       : `<button class="btn solid" id="settle">Settle market</button><span class="dim" style="font-size:13px">Takes the median and resolves the pm-AMM market.</span>`;
 

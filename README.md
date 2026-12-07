@@ -73,3 +73,15 @@ The local test uses a pm-AMM build with the Metaplex metadata CPI stubbed out, b
 - Three readings resist single-slot manipulation, not an attacker willing to hold a value for the whole observation window.
 
 MIT licensed.
+
+## Settler bot
+
+Settlement is permissionless, but nobody should be able to choose *when* a fact is read. `web/scripts/settler.ts` watches every Oracleless market and, as soon as a deadline passes, records the three readings and settles. In a local test the first reading landed 1 second after the deadline and the market settled 24 seconds later.
+
+It runs on GitHub Actions every 5 minutes (`.github/workflows/settler.yml`), watching for about 5 minutes each run. GitHub can delay scheduled runs, so anyone can also run it themselves:
+
+```
+cd web && SETTLER_KEY='[...]' npx tsx scripts/settler.ts
+```
+
+The bot's key only pays transaction fees (about 0.000005 SOL each). It has no power over any market.
