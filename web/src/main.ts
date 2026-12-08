@@ -318,16 +318,17 @@ async function viewLanding(scrollTo?: string) {
   <div class="ticker" id="ticker" aria-hidden="true"></div>
   <header class="lnav"><div class="in">
     <a class="logo" href="#/">${U.LOGO}Oracleless</a>
-    <nav><a href="#problem">The problem</a><a href="#case">Why it matters</a><a href="#how">How it works</a><a href="#uses">What you can ask</a><a href="#/markets">Markets</a></nav>
+    <nav><a href="#how">How it works</a><a href="#who">Who it's for</a><a href="#security">Security</a><a href="#/markets">Markets</a><a href="#/docs">Docs</a></nav>
     <div class="right"><a class="btn sm" href="#/app">Launch app</a>${walletPill()}</div>
   </div></header>
   <main>
     <section class="wrap hero hero2">
       <div class="h-left">
         <span class="badge"><b>New</b><span>Keyless resolution for the $PREDICT pm-AMM</span></span>
-        <h1>${U.words("Prediction markets that")} <span class="hl">${U.words("settle themselves.", 210)}</span></h1>
+        <h1>${U.words("Prediction markets that settle from")} <span class="hl">${U.words("Solana itself.", 260)}</span></h1>
+        <p class="tag3">No oracle. No vote. No dispute.</p>
         <p class="lede">Oracleless markets read their answer straight from a Solana account when the deadline passes. No oracle, no vote, no one who can overrule it.</p>
-        <div class="ctas"><button class="btn yel" id="heroConnect">${W.pubkey() ? "Open your dashboard" : "Connect wallet"}</button><a class="btn" href="#/markets">Browse markets</a></div>
+        <div class="ctas"><a class="btn yel" href="#/start">Try it in 3 minutes</a><a class="btn" href="#/docs">Read the docs</a></div>
       </div>
       <div class="h-right">
         <div class="ps prob">
@@ -405,6 +406,40 @@ async function viewLanding(scrollTo?: string) {
       </div>
     </section>
 
+    <section class="wrap sec" id="who">
+      <div class="sec-h reveal"><span class="kick">Who it's for</span><h2>One settlement layer, four kinds of user.</h2></div>
+      <div class="grid g12 who">
+        <div class="card c3 reveal w-y"><h3>Traders</h3><p>Outcomes you can check yourself. Every result is three readings of a public account, and nobody can overrule them.</p><a href="#/markets">Browse markets</a></div>
+        <div class="card c3 reveal w-b"><h3>Market creators and communities</h3><p>Launch a market about any on-chain fact in about a minute: a vault, a supply, a treasury, another market's result.</p><a href="#/new">Create a market</a></div>
+        <div class="card c3 reveal w-r"><h3>Protocols and DAOs</h3><p>Run markets on your own TVL or governance and read the price as a signal of what your community expects.</p><a href="#/docs">How markets are defined</a></div>
+        <div class="card c3 reveal"><h3>Developers</h3><p>Open-source Anchor program and a TypeScript client. Create, settle and trade markets from your own code.</p><a href="https://github.com/GodlyDeveloper1/oracleless" target="_blank" rel="noopener">View the code</a></div>
+      </div>
+    </section>
+
+    <section class="wrap sec" id="security">
+      <div class="sec-h reveal"><span class="kick">Security</span><h2>What protects a settlement, and what doesn't.</h2></div>
+      <div class="grid g12 sec2">
+        <div class="card c4 reveal"><h3>No key can resolve</h3><p>Each pm-AMM market's authority is an Oracleless program address. No private key exists that could sign a different result.</p></div>
+        <div class="card c4 reveal"><h3>Three readings, median wins</h3><p>Settlement needs three readings at least 20 slots apart. A value pushed for one slot or one transaction can't decide the market.</p></div>
+        <div class="card c4 reveal"><h3>Checked at creation</h3><p>The program verifies the account's owner program and that the field can be read before the market opens.</p></div>
+        <div class="card c6 reveal"><h3>Who can move this number?</h3><p>Every market shows who controls its account. If one wallet could steer the result, traders see a red warning before they bet.</p></div>
+        <div class="card c6 reveal"><h3>Open source, not yet audited</h3><p>MIT licensed and tested end to end on a local validator. This is a hackathon build on devnet: no audit yet, so don't use it for real money.</p></div>
+      </div>
+      <div class="addrs reveal">
+        <a href="https://explorer.solana.com/address/AveX9HGToPJz7RN6CwviKK8VMgSYu1mq5bCNrNXgwNjB?cluster=devnet" target="_blank" rel="noopener"><small>Oracleless program (devnet)</small><code>AveX9HGToPJz7RN6CwviKK8VMgSYu1mq5bCNrNXgwNjB</code></a>
+        <a href="https://explorer.solana.com/address/GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y?cluster=devnet" target="_blank" rel="noopener"><small>$PREDICT pm-AMM program</small><code>GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y</code></a>
+      </div>
+    </section>
+
+    <section class="wrap sec" id="traction">
+      <div class="sec-h reveal"><span class="kick">On chain right now</span><h2>Read live from Solana devnet.</h2><p>These numbers come straight from the program's accounts every time this page loads.</p></div>
+      <div class="grid g12 stats3" id="trac">
+        <div class="card c4"><b id="t1">…</b><span>markets created</span></div>
+        <div class="card c4"><b id="t2">…</b><span>settled with no one deciding</span></div>
+        <div class="card c4"><b id="t3">…</b><span>transactions on their pm-AMM markets</span></div>
+      </div>
+    </section>
+
     <section class="wrap sec" id="uses">
       <div class="sec-h reveal"><span class="kick">What you can ask</span><h2>If it's in an account, it's a market.</h2><p>These accounts are live on devnet and no trader controls them. Pick one and the builder fills itself in.</p></div>
       <div class="grid g12">${FEATURED.map((f, i) => `
@@ -414,12 +449,20 @@ async function viewLanding(scrollTo?: string) {
       <div class="cta-band reveal"><h2>Open a market the chain will settle.</h2>
         <div><p>Connect a wallet on devnet. Creating a market costs about 0.06 SOL in rent, most of it returned when it settles.</p><button class="btn" style="margin-top:18px" id="bandConnect">${W.pubkey() ? "Open your dashboard" : "Connect wallet"}</button></div></div>
       <p class="dim" style="text-align:center;margin-top:28px;font-size:13px">Oracleless is for facts that live on Solana. Elections and sports still need an oracle.</p>
+      <div class="faq reveal" id="faq"><h2>Questions</h2>
+        <details><summary>What can a market be about?</summary><p>Any number stored in a Solana account: a token balance, a mint's supply, a SOL balance, a field in a program's account, or another pm-AMM market's result. Facts that aren't on chain, like elections or sports, still need an oracle.</p></details>
+        <details><summary>Who settles a market?</summary><p>Anyone. After the deadline, anyone can record the three readings and call settle, and our open-source settler bot does it automatically. The program decides the result; the caller only pays a tiny fee.</p></details>
+        <details><summary>Can someone manipulate the result?</summary><p>Not by holding a value for one slot: the median of three spaced readings decides. Someone who controls the account itself can move it, which is why every market shows who controls its number.</p></details>
+        <details><summary>Where do winnings come from?</summary><p>From the pm-AMM market's vault, which holds the liquidity and every trader's stake. After settlement, each winning token redeems for 1 SOL.</p></details>
+        <details><summary>Is this on mainnet?</summary><p>Not yet. Oracleless is live on Solana devnet and unaudited, so it trades devnet SOL with no real value.</p></details>
+      </div>
     </section>
   </main>
-  <footer class="lf"><div class="in"><span>Oracleless, open source (MIT). Devnet.</span><a href="https://github.com/GodlyDeveloper1/oracleless" target="_blank" rel="noopener">GitHub</a><a href="https://predict-pm-amm.dev" target="_blank" rel="noopener">$PREDICT pm-AMM</a><a href="/deploy.html">Deploy the program</a></div></footer>`;
+  <footer class="lf"><div class="in"><span>Oracleless, open source (MIT). Solana devnet. Unaudited.</span><a href="#/about">About</a><a href="#/docs">Docs</a><a href="#/terms">Terms</a><a href="#/privacy">Privacy</a><a href="https://github.com/GodlyDeveloper1/oracleless" target="_blank" rel="noopener">GitHub</a></div></footer>`;
   bindWallet();
   const goApp = async () => { try { if (!W.pubkey()) await W.connect(); location.hash = "#/app"; } catch (e) { toast(errText(e), "err"); } };
-  $("#heroConnect").onclick = goApp; $("#bandConnect").onclick = goApp;
+  const bc = document.getElementById("bandConnect"); if (bc) bc.onclick = goApp;
+  loadTraction();
   U.reveals();
   if (scrollTo) setTimeout(() => document.getElementById(scrollTo)?.scrollIntoView({ behavior: "smooth" }), 80);
   else window.scrollTo({ top: 0 });
@@ -928,6 +971,123 @@ async function viewMarket(addr: string) {
 }
 
 // ---------------------------------------------------------------------------
+
+async function loadTraction() {
+  try {
+    const accs = await DEVNET.getProgramAccounts(O.ORACLELESS_ID, { filters: [{ memcmp: { offset: 0, bytes: bs58.encode(O.QUESTION_DISCRIMINATOR) } }] });
+    const qs = accs.map(a => { try { return O.decodeQuestion(a.pubkey, a.account.data as Buffer); } catch { return null; } }).filter(Boolean) as O.QuestionState[];
+    const set = (id: string, v: string) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set("t1", String(qs.length)); set("t2", String(qs.filter(q => q.settled).length));
+    let tx = 0;
+    for (const q of qs) { const sigs = await DEVNET.getSignaturesForAddress(q.pmMarket, { limit: 1000 }).catch(() => []); tx += sigs.filter(x => !x.err).length; }
+    set("t3", String(tx));
+  } catch {
+    const t = document.getElementById("trac");
+    if (t) t.innerHTML = `<div class="card c12"><b style="font-size:28px">Live on Solana devnet</b><span>Program AveX9HGToPJz7RN6CwviKK8VMgSYu1mq5bCNrNXgwNjB</span></div>`;
+  }
+}
+
+function pageShell(title: string, inner: string) {
+  stopAll();
+  app.innerHTML = `
+  <header class="lnav"><div class="in">
+    <a class="logo" href="#/">${U.LOGO}Oracleless</a>
+    <nav><a href="#/start">Try it</a><a href="#/markets">Markets</a><a href="#/docs">Docs</a><a href="#/about">About</a></nav>
+    <div class="right"><a class="btn sm" href="#/app">Launch app</a>${walletPill()}</div>
+  </div></header>
+  <main class="wrap doc"><h1>${title}</h1>${inner}</main>
+  <footer class="lf"><div class="in"><span>Oracleless, open source (MIT). Solana devnet. Unaudited.</span><a href="#/about">About</a><a href="#/docs">Docs</a><a href="#/terms">Terms</a><a href="#/privacy">Privacy</a><a href="https://github.com/GodlyDeveloper1/oracleless" target="_blank" rel="noopener">GitHub</a></div></footer>`;
+  bindWallet(); window.scrollTo({ top: 0 });
+}
+
+const EXAMPLE_MARKET = "CpqWW3WuXf5NADr9GUL9T1cZjS3vQcTDkEsqgq4VbzSE";
+const SETTLED_MARKET = "9u9bWAs87pi534MCA6gjxP4WyEW15pCgY4rYpzGPTd7M";
+async function viewStart() {
+  const pk = W.pubkey();
+  pageShell("Try it in 3 minutes", `
+    <p class="lead">Five steps on Solana devnet. Everything uses free test SOL.</p>
+    <ol class="steps">
+      <li class="${pk ? "done" : ""}"><div><h3>Connect a wallet</h3><p>Phantom, Solflare or Backpack, switched to <b>Devnet</b> in the wallet's settings.</p>
+        ${pk ? `<p class="ok">Connected: ${O.short(pk)}</p>` : `<button class="btn yel" id="sConnect">Connect wallet</button>`}</div></li>
+      <li><div><h3>Get test SOL</h3><p>Paste your address at the Solana faucet and choose Devnet. One or two SOL is plenty.</p>
+        <p><a class="btn" href="https://faucet.solana.com" target="_blank" rel="noopener">Open the faucet</a> <span class="dim" id="sBal">${pk ? "Checking balance…" : ""}</span></p></div></li>
+      <li><div><h3>Open an example market</h3><p>Will the biggest $PREDICT market vault still hold 20,000 USDC on 12 Dec? It reads a real vault account live.</p>
+        <p><a class="btn" href="#/m/${EXAMPLE_MARKET}">Open the market</a></p></div></li>
+      <li><div><h3>Place a trade</h3><p>Type 0.05 in Amount and press Buy YES or Buy NO. Approve once in your wallet. The price ring moves with your trade.</p></div></li>
+      <li><div><h3>See how it settles</h3><p>After the deadline, the settler bot records three readings at least 20 slots apart and settles. Here's one it already settled with nobody pressing anything.</p>
+        <p><a class="btn" href="#/m/${SETTLED_MARKET}">See a settled market</a></p></div></li>
+    </ol>`);
+  document.getElementById("sConnect")?.addEventListener("click", async () => { try { await W.connect(); viewStart(); } catch (e) { toast(errText(e), "err"); } });
+  if (pk) DEVNET.getBalance(pk).then(b => { const el = document.getElementById("sBal"); if (el) el.textContent = `Your balance: ${(b / 1e9).toFixed(3)} SOL`; }).catch(() => {});
+}
+
+function viewDocs() {
+  pageShell("Docs", `
+    <p class="lead">How an Oracleless market is defined, how it settles, and how to create one from code.</p>
+    <h2>A market definition</h2>
+    <table class="tbl doc-t"><tbody>
+      <tr><td>target</td><td>The Solana account the market reads.</td></tr>
+      <tr><td>expected_owner</td><td>The program that must own that account. Checked at creation and at every reading.</td></tr>
+      <tr><td>kind</td><td>What to read: the account's lamports, or an unsigned/signed integer (u8, u16, u32, u64, i64) in its data.</td></tr>
+      <tr><td>offset, min_data_len</td><td>Where the value sits in the account's bytes, and the smallest data length allowed.</td></tr>
+      <tr><td>comparator, threshold</td><td>YES if the value is &gt;, ≥, &lt;, ≤, = or ≠ the threshold (compared as 128-bit integers).</td></tr>
+      <tr><td>end_ts</td><td>The deadline. Trading on the pm-AMM closes then and readings open.</td></tr>
+      <tr><td>gap_slots</td><td>Minimum slots between readings, at least 20.</td></tr>
+    </tbody></table>
+    <h2>Settlement rules</h2>
+    <ol><li>After the deadline, anyone calls <code>observe</code>. The program reads the target account itself; callers can't supply a value.</li>
+      <li>Each reading must come at least <code>gap_slots</code> after the previous one. Three are needed.</li>
+      <li>Anyone calls <code>settle</code>. The median of the three readings is compared with the threshold, and the program resolves the pm-AMM market YES or NO by CPI, signing as its resolver address.</li>
+      <li>Winners redeem 1 SOL per winning token from the pm-AMM vault. Leftover rent goes back to the creator.</li></ol>
+    <h2>Addresses (devnet)</h2>
+    <p>Oracleless program: <a href="https://explorer.solana.com/address/AveX9HGToPJz7RN6CwviKK8VMgSYu1mq5bCNrNXgwNjB?cluster=devnet" target="_blank" rel="noopener"><code>AveX9HGToPJz7RN6CwviKK8VMgSYu1mq5bCNrNXgwNjB</code></a><br>
+    $PREDICT pm-AMM: <a href="https://explorer.solana.com/address/GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y?cluster=devnet" target="_blank" rel="noopener"><code>GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y</code></a></p>
+    <h2>Create a market from code</h2>
+    <p>The TypeScript client lives in <a href="https://github.com/GodlyDeveloper1/oracleless/blob/main/web/src/lib/oracleless.ts" target="_blank" rel="noopener">web/src/lib/oracleless.ts</a>.</p>
+    <pre><code>import * as O from "./lib/oracleless";
+import { TOKEN_PROGRAM_ID, NATIVE_MINT } from "@solana/spl-token";
+
+const marketId = O.randomMarketId();
+const ixs = O.createQuestionIxs({
+  target: mint,                    // e.g. a token mint
+  expectedOwner: TOKEN_PROGRAM_ID,
+  kind: O.Kind.U64, offset: 36, minDataLen: 82,   // mint supply
+  comparator: O.Cmp.Gte, threshold: 1_000_000n,
+  creator: wallet.publicKey, marketId,
+  endTs: Math.floor(Date.now() / 1000) + 86_400,
+  name: "supply-check", title: "Will supply reach 1M by tomorrow?",
+  initialPriceBps: 5000, gapSlots: 20,
+  resolverFunding: 60_000_000n, collateralMint: NATIVE_MINT,
+});
+// send ixs in one transaction, then add liquidity with O.depositIxs(...)
+// after the deadline: O.observeIx(question, target) x3, then O.settleIx(state)</code></pre>
+    <p>A ready-made settler loop is in <a href="https://github.com/GodlyDeveloper1/oracleless/blob/main/web/scripts/settler.ts" target="_blank" rel="noopener">web/scripts/settler.ts</a>.</p>`);
+}
+
+function viewAbout() {
+  pageShell("About", `
+    <p class="lead">Oracleless was built by Diaguren Labs for the Solana Foundation's Perps and Prediction Markets hackathon (December 2026).</p>
+    <p>We think a lot of prediction markets don't need anyone to decide who won, because the answer is already stored on Solana. Oracleless turns those answers into markets that settle themselves on the $PREDICT pm-AMM.</p>
+    <p>It's a working product on devnet, open source under the MIT license. The program hasn't been audited yet.</p>
+    <p><a href="https://github.com/GodlyDeveloper1/oracleless" target="_blank" rel="noopener">GitHub</a> · <a href="https://youtu.be/pUWQSljNM68" target="_blank" rel="noopener">Demo video</a></p>`);
+}
+function viewTerms() {
+  pageShell("Terms", `
+    <p class="lead">Short and plain, because this is a hackathon build.</p>
+    <ul><li>Oracleless runs on Solana devnet. Devnet SOL and tokens have no monetary value.</li>
+      <li>The software is provided as is, without warranty. The program is unaudited and may contain bugs.</li>
+      <li>Nothing on this site is financial advice. Markets show what traders expect, not what will happen.</li>
+      <li>You're responsible for your wallet, your keys and the transactions you approve.</li>
+      <li>Don't use Oracleless where prediction markets are illegal for you.</li></ul>`);
+}
+function viewPrivacy() {
+  pageShell("Privacy", `
+    <ul><li>There are no accounts, no sign-ups and no analytics on this site.</li>
+      <li>Your wallet address and your transactions are public on Solana, like every on-chain action.</li>
+      <li>If you set your own RPC address, it's stored only in your browser.</li>
+      <li>The site is hosted on Vercel, which may keep standard server logs.</li></ul>`);
+}
+
 function route() {
   clearInterval(pollTimer); stopAll();
   document.querySelector(".wpick")?.remove();
@@ -942,6 +1102,11 @@ function route() {
   if (parts[0] === "new") return viewNew();
   if (parts[0] === "m" && parts[1]) return viewMarket(parts[1]);
   if (parts[0] === "how") return viewLanding("how");
+  if (parts[0] === "start") return viewStart();
+  if (parts[0] === "docs") return viewDocs();
+  if (parts[0] === "about") return viewAbout();
+  if (parts[0] === "terms") return viewTerms();
+  if (parts[0] === "privacy") return viewPrivacy();
   return viewLanding();
 }
 window.addEventListener("hashchange", route);

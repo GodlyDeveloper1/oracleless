@@ -387,3 +387,48 @@ pre.log { border-radius: var(--r-sm); background: var(--card-2); padding: 14px; 
 .ctlchip { display: inline-block; margin-left: 8px; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--blue); color: #fff; background: rgba(47, 91, 255, .15); }
 .ctlchip.one { border-color: var(--red); background: rgba(255, 46, 46, .15); }
 .ctlchip.none { border-color: var(--yellow); background: rgba(255, 212, 0, .12); }
+
+/* launch site additions */
+.tag3 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-top: 14px; color: var(--yellow); }
+.who .card h3, .sec2 .card h3 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+.who .card p, .sec2 .card p { color: var(--dim); font-size: 14px; line-height: 1.55; margin-top: 10px; }
+.who .card a { display: inline-block; margin-top: 16px; font-weight: 600; font-size: 14px; border-bottom: 2px solid currentColor; }
+.who .w-y { border-color: var(--yellow); } .who .w-y a { color: var(--yellow); }
+.who .w-b { border-color: var(--blue); } .who .w-b a { color: #8aa4ff; }
+.who .w-r { border-color: var(--red); } .who .w-r a { color: #ff8080; }
+.addrs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
+.addrs a { border: 1px solid var(--line-2); border-radius: 16px; padding: 14px 18px; transition: border-color .15s; }
+.addrs a:hover { border-color: var(--blue); }
+.addrs small { display: block; font-size: 12px; color: var(--dim); font-weight: 600; }
+.addrs code { font-size: 13px; word-break: break-all; }
+.stats3 .card b { display: block; font-size: 56px; font-weight: 800; letter-spacing: -0.05em; }
+.stats3 .card span { color: var(--dim); font-size: 14px; font-weight: 600; }
+.stats3 .card:nth-child(1) b { color: var(--yellow); } .stats3 .card:nth-child(2) b { color: #8aa4ff; } .stats3 .card:nth-child(3) b { color: #ff8080; }
+.faq { max-width: 860px; margin: 72px auto 0; }
+.faq h2 { font-size: 34px; font-weight: 800; letter-spacing: -0.04em; margin-bottom: 18px; }
+.faq details { border-top: 1px solid var(--line-2); padding: 18px 2px; }
+.faq summary { cursor: pointer; font-weight: 700; font-size: 17px; list-style: none; display: flex; justify-content: space-between; gap: 16px; }
+.faq summary::after { content: "+"; color: var(--yellow); font-size: 22px; line-height: 1; transition: transform .2s; }
+.faq details[open] summary::after { transform: rotate(45deg); }
+.faq details p { color: var(--dim); margin-top: 10px; line-height: 1.6; }
+.doc { max-width: 860px; padding-top: 120px; padding-bottom: 80px; }
+.doc h1 { font-size: 56px; font-weight: 800; letter-spacing: -0.05em; }
+.doc h2 { font-size: 26px; font-weight: 800; letter-spacing: -0.03em; margin: 42px 0 14px; }
+.doc .lead { font-size: 19px; color: var(--dim); margin: 14px 0 26px; line-height: 1.55; }
+.doc p, .doc li { line-height: 1.65; color: rgba(255,255,255,.86); }
+.doc ul, .doc ol { padding-left: 22px; display: grid; gap: 8px; }
+.doc a:not(.btn) { color: var(--yellow); }
+.doc pre { background: #0c0c0c; border: 1px solid var(--line-2); border-radius: 16px; padding: 20px; overflow-x: auto; font-size: 13px; line-height: 1.6; margin-top: 12px; }
+.doc code { font-size: 13px; }
+.doc-t td { padding: 12px 10px; border-top: 1px solid var(--line-2); vertical-align: top; }
+.doc-t td:first-child { font-family: "DejaVu Sans Mono", ui-monospace, monospace; color: var(--yellow); white-space: nowrap; width: 200px; }
+.steps { list-style: none; padding: 0 !important; counter-reset: s; display: grid; gap: 14px !important; }
+.steps li { counter-increment: s; display: flex; gap: 20px; border: 1px solid var(--line-2); border-radius: 20px; padding: 22px 24px; }
+.steps li::before { content: counter(s); flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--yellow); color: #000; font-weight: 800; display: grid; place-items: center; }
+.steps li:nth-child(2)::before { background: var(--blue); color: #fff; } .steps li:nth-child(3)::before { background: var(--red); color: #fff; }
+.steps li.done { border-color: var(--yellow); }
+.steps h3 { font-size: 19px; font-weight: 700; }
+.steps p { margin-top: 6px; }
+.steps .btn { margin-top: 10px; }
+.steps .ok { color: var(--yellow); font-weight: 700; }
+@media (max-width: 900px) { .addrs { grid-template-columns: 1fr; } .doc h1 { font-size: 40px; } }
