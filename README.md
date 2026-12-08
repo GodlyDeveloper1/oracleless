@@ -6,12 +6,18 @@ Many questions people want to trade are already facts in Solana account state: h
 
 Trading runs on the [$PREDICT pm-AMM](https://predict-pm-amm.dev) (Paradigm's dynamic pm-AMM on Solana). Oracleless creates each pm-AMM market by CPI and makes a **program address the market's authority**, so the only way to resolve it is Oracleless's permissionless `settle`.
 
+**Live:** [oracleless.vercel.app](https://oracleless.vercel.app) · [Try it in 3 minutes](https://oracleless.vercel.app/#/start) · [Docs](https://oracleless.vercel.app/#/docs) · [Demo video](https://youtu.be/pUWQSljNM68) · Program (devnet) [`AveX9HGToPJz7RN6CwviKK8VMgSYu1mq5bCNrNXgwNjB`](https://explorer.solana.com/address/AveX9HGToPJz7RN6CwviKK8VMgSYu1mq5bCNrNXgwNjB?cluster=devnet)
+
+## The problem
+
+Prediction markets break at resolution. On the largest one, a person proposes the answer, anyone can dispute it, and a dispute ends in a token-holder vote that can take days. It has gone wrong in public: a $7M market at 9% YES resolved YES after one large holder swung the vote. Many questions crypto traders bet on don't need anyone to decide, because the answer is already a number in a Solana account.
+
 ## How a market works
 
 1. **Create.** The creator names a target account, the program that must own it, a typed field (offset + `u8/u16/u32/u64/i64`, or the account's lamports), an optional 8-byte discriminator, a comparator and a threshold. The program reads the field once at creation, so a market can never point at something it can't read. In the same instruction it funds a resolver PDA and calls `pm_amm::initialize_market` with that PDA as authority.
 2. **Trade.** Anyone buys YES/NO on the pm-AMM. The creator half of the 2% swap fee goes to the resolver's token account, and anyone can forward it to the creator with `sweep_fees`.
 3. **Observe.** After the deadline anyone can call `observe`. Each reading must be at least `gap_slots` (minimum 20, about 8 seconds) after the previous one, so a value pushed for one transaction or one slot can't decide the market.
-4. **Settle.** With three readings recorded, anyone can call `settle`. The median is compared with the threshold, the pm-AMM market is resolved YES/NO through CPI signed by the resolver PDA, and the resolver's leftover rent goes back to the creator. Winners redeem 1 USDC per winning token on the pm-AMM.
+4. **Settle.** With three readings recorded, anyone can call `settle`. The median is compared with the threshold, the pm-AMM market is resolved YES/NO through CPI signed by the resolver PDA, and the resolver's leftover rent goes back to the creator. Winners redeem 1 SOL per winning token on the pm-AMM. An open-source settler bot (`web/scripts/settler.ts`, GitHub Actions) does steps 3 and 4 automatically.
 
 ## Templates
 
@@ -19,10 +25,18 @@ Trading runs on the [$PREDICT pm-AMM](https://predict-pm-amm.dev) (Paradigm's dy
 |---|---|---|
 | Token balance (vaults, treasuries, TVL) | SPL Token | `u64` at 64 |
 | Mint supply | SPL Token | `u64` at 36 |
-| Token-2022 supply | Token-2022 | `u64` at 36 |
+| Token Extensions supply | Token-2022 | `u64` at 36 |
 | SOL balance | any | lamports |
 | Another pm-AMM market's outcome | pm-AMM | `u8` at 313, `Market` discriminator |
 | Any field | any | click bytes in the strip |
+
+## Security
+
+- **No key can resolve.** Each pm-AMM market's authority is an Oracleless PDA; no private key can sign a different result.
+- **Three readings, median wins.** Readings must be at least 20 slots apart, so a value held for one slot or one transaction can't decide a market.
+- **Checked at creation.** The program verifies the account's owner program and that the field is readable before the market opens.
+- **Who can move this number?** Every market shows who controls its account (a wallet key, a mint authority, a token account owner, or only program rules). Wallet-controlled markets get a red warning.
+- **Limits.** Open source (MIT), tested end to end on a local validator, **not audited**, devnet only. Someone who controls the target account, or holds a value for the whole reading window, can move the result; pick accounts no bettor controls.
 
 ## Why Solana
 
@@ -86,3 +100,11 @@ cd web && SETTLER_KEY='[...]' npx tsx scripts/settler.ts
 ```
 
 The bot's key only pays transaction fees (about 0.000005 SOL each). It has no power over any market.
+
+
+## What's next
+
+- Mainnet deployment after an audit of the program.
+- Featured markets on real mainnet vaults, supplies and DAO tallies.
+- A settler network: anyone can run the bot, with a small settle reward.
+- An SDK package so protocols can open markets on their own metrics from code.

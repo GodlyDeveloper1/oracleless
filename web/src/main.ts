@@ -989,7 +989,7 @@ async function loadTraction() {
 
 function pageShell(title: string, inner: string) {
   stopAll();
-  app.innerHTML = `
+  document.body.innerHTML = `
   <header class="lnav"><div class="in">
     <a class="logo" href="#/">${U.LOGO}Oracleless</a>
     <nav><a href="#/start">Try it</a><a href="#/markets">Markets</a><a href="#/docs">Docs</a><a href="#/about">About</a></nav>
